@@ -1,0 +1,288 @@
+const http = require('node:http');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createAppServer } = require('../src/server');
+
+async function startTestServer(opts = { dbPath: ':memory:' }) {
+  const { server } = createAppServer(opts);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  return { server, baseUrl };
+}
+
+function extractCookie(res) {
+  const setCookie = res.headers.get('set-cookie');
+  if (!setCookie) return '';
+  return setCookie.split(';')[0];
+}
+
+test('SQLite store: auth, RBAC (only admin creates technicians), incident_date, and BR CSV', async (t) => {
+  const { server, baseUrl } = await startTestServer({ dbPath: ':memory:' });
+  t.after(() => server.close());
+
+  // 1. Unauthenticated state reports needs_setup=true and blocks protected routes with 401
+  const meInitial = await (await fetch(`${baseUrl}/api/auth/me`)).json();
+  assert.equal(meInitial.authenticated, false);
+  assert.equal(meInitial.needs_setup, true);
+
+  const unauthDash = await fetch(`${baseUrl}/api/dashboard`);
+  assert.equal(unauthDash.status, 401);
+
+  // 2. First-access Admin setup
+  const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Hugo Admin',
+      email: 'admin@isp.com.br',
+      password: 'password123',
+    }),
+  });
+  assert.equal(setupRes.status, 201);
+  const adminCookie = extractCookie(setupRes);
+  const setupBody = await setupRes.json();
+  assert.equal(setupBody.user.role, 'admin');
+
+  // Second setup attempt must be rejected with 409
+  const secondSetup = await fetch(`${baseUrl}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Outro', email: 'other@isp.com.br', password: 'password123' }),
+  });
+  assert.equal(secondSetup.status, 409);
+
+  // 3. Admin creates technicians and a normal user
+  const tech1Res = await fetch(`${baseUrl}/api/technicians`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ name: 'Carlos Silva', role: 'Técnico' }),
+  });
+  assert.equal(tech1Res.status, 201);
+  const { technician: tech1 } = await tech1Res.json();
+
+  const createNormalUserRes = await fetch(`${baseUrl}/api/admin/users`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({
+      name: 'Operador Normal',
+      email: 'operador@isp.com.br',
+      password: 'userpass123',
+      role: 'user',
+    }),
+  });
+  assert.equal(createNormalUserRes.status, 201);
+
+  // 4. Normal user logs in
+  const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'operador@isp.com.br', password: 'userpass123' }),
+  });
+  assert.equal(loginRes.status, 200);
+  const userCookie = extractCookie(loginRes);
+  const loginBody = await loginRes.json();
+  assert.equal(loginBody.user.role, 'user');
+
+  // 5. Normal user CANNOT create technicians (403) and CANNOT access admin users (403)
+  const forbiddenTech = await fetch(`${baseUrl}/api/technicians`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: userCookie },
+    body: JSON.stringify({ name: 'Tentativa Invalida', role: 'Auxiliar' }),
+  });
+  assert.equal(forbiddenTech.status, 403);
+
+  const forbiddenAdmin = await fetch(`${baseUrl}/api/admin/users`, {
+    headers: { Cookie: userCookie },
+  });
+  assert.equal(forbiddenAdmin.status, 403);
+
+  // 6. Normal user CAN create notifications with BOTH incident_date and notification_date
+  const n1Res = await fetch(`${baseUrl}/api/notifications`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: userCookie },
+    body: JSON.stringify({
+      technician_id: tech1.id,
+      service_order_id: 'OS-2040',
+      incident_date: '2026-12-14',
+      notification_date: '2026-12-16',
+      description: 'Atendimento sem teste de potência óptica.',
+    }),
+  });
+  assert.equal(n1Res.status, 201);
+  const { notification: n1 } = await n1Res.json();
+  assert.equal(n1.incident_date, '2026-12-14');
+  assert.equal(n1.notification_date, '2026-12-16');
+  assert.equal(n1.alert_sequence, 1);
+
+  // 7. CSV export includes Data do Ocorrido and Data da Notificação in DD/MM/YYYY
+  const csvRes = await fetch(`${baseUrl}/api/notifications/export`, {
+    headers: { Cookie: userCookie },
+  });
+  assert.equal(csvRes.status, 200);
+  const csvText = await csvRes.text();
+  assert.match(csvText, /Data do Ocorrido/);
+  assert.match(csvText, /Data da Notificação/);
+  assert.match(csvText, /14\/12\/2026/);
+  assert.match(csvText, /16\/12\/2026/);
+
+  // 8. Logout invalidates session
+  const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+    method: 'POST',
+    headers: { Cookie: userCookie },
+  });
+  assert.equal(logoutRes.status, 200);
+  const afterLogout = await fetch(`${baseUrl}/api/dashboard`, {
+    headers: { Cookie: userCookie },
+  });
+  assert.equal(afterLogout.status, 401);
+});
+
+test('Supabase store: Auth Admin/Login + incident_date + sb_secret_ header compliance', async (t) => {
+  const capturedAdminHeaders = [];
+  const authUsers = [];
+  const technicians = [];
+  const notifications = [];
+  let nextTechId = 1;
+  let nextNotifId = 1;
+
+  const mockSupabase = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf-8')) : null;
+      const send = (code, data) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(data));
+      };
+
+      if (url.pathname.startsWith('/rest/v1/') || url.pathname.startsWith('/auth/v1/admin/')) {
+        capturedAdminHeaders.push({
+          apikey: req.headers.apikey,
+          authorization: req.headers.authorization,
+        });
+      }
+
+      if (url.pathname === '/auth/v1/admin/users' && req.method === 'GET') {
+        return send(200, { users: authUsers });
+      }
+      if (url.pathname === '/auth/v1/admin/users' && req.method === 'POST') {
+        const user = {
+          id: `uid-${authUsers.length + 1}`,
+          email: body.email,
+          app_metadata: body.app_metadata,
+          created_at: '2026-12-16T00:00:00Z',
+        };
+        authUsers.push({ ...user, _password: body.password });
+        return send(200, { user });
+      }
+      if (url.pathname === '/auth/v1/token' && req.method === 'POST') {
+        const found = authUsers.find((u) => u.email === body.email && u._password === body.password);
+        if (!found) return send(400, { error_description: 'Invalid login credentials' });
+        return send(200, {
+          access_token: `access-${found.id}`,
+          refresh_token: `refresh-${found.id}`,
+          user: found,
+        });
+      }
+      if (url.pathname === '/rest/v1/technicians' && req.method === 'POST') {
+        const row = { id: nextTechId++, ...body, created_at: '2026-12-16T00:00:00Z', updated_at: '2026-12-16T00:00:00Z' };
+        technicians.push(row);
+        return send(201, [row]);
+      }
+      if (url.pathname === '/rest/v1/vw_technicians_summary' && req.method === 'GET') {
+        const idFilter = url.searchParams.get('id');
+        let list = technicians.map((tech) => {
+          const techNotifs = notifications.filter((n) => n.technician_id === tech.id);
+          return {
+            ...tech,
+            notification_count: techNotifs.length,
+            last_notification_date: techNotifs.length ? techNotifs[techNotifs.length - 1].notification_date : null,
+          };
+        });
+        if (idFilter && idFilter.startsWith('eq.')) {
+          list = list.filter((x) => x.id === Number(idFilter.slice(3)));
+        }
+        return send(200, list);
+      }
+      if (url.pathname === '/rest/v1/notifications' && req.method === 'POST') {
+        const row = { id: nextNotifId++, ...body, created_at: '2026-12-16T00:00:00Z', updated_at: '2026-12-16T00:00:00Z' };
+        notifications.push(row);
+        return send(201, [row]);
+      }
+      if (url.pathname === '/rest/v1/vw_notifications_detailed' && req.method === 'GET') {
+        const idFilter = url.searchParams.get('id');
+        let list = notifications.map((n) => {
+          const tech = technicians.find((x) => x.id === n.technician_id);
+          const sameTech = notifications.filter((x) => x.technician_id === n.technician_id);
+          return {
+            ...n,
+            technician_name: tech.name,
+            technician_role: tech.role,
+            technician_active: tech.active,
+            alert_sequence: sameTech.findIndex((x) => x.id === n.id) + 1,
+            technician_total_alerts: sameTech.length,
+          };
+        });
+        if (idFilter && idFilter.startsWith('eq.')) {
+          list = list.filter((x) => x.id === Number(idFilter.slice(3)));
+        }
+        return send(200, list);
+      }
+
+      return send(404, { message: `Not mocked: ${req.method} ${url.pathname}` });
+    });
+  });
+
+  await new Promise((resolve) => mockSupabase.listen(0, '127.0.0.1', resolve));
+  t.after(() => mockSupabase.close());
+  const mockUrl = `http://127.0.0.1:${mockSupabase.address().port}`;
+
+  const { server, baseUrl } = await startTestServer({
+    supabaseConfig: {
+      url: mockUrl,
+      secretKey: 'sb_secret_test_key_123456',
+      publishableKey: 'sb_publishable_test_key_123456',
+    },
+  });
+  t.after(() => server.close());
+
+  const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Admin Supa', email: 'admin@supa.test', password: 'secretpassword' }),
+  });
+  assert.equal(setupRes.status, 201);
+  const adminCookie = extractCookie(setupRes);
+
+  const techRes = await fetch(`${baseUrl}/api/technicians`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ name: 'Ana Campo', role: 'Auxiliar' }),
+  });
+  assert.equal(techRes.status, 201);
+  const { technician } = await techRes.json();
+
+  const notifRes = await fetch(`${baseUrl}/api/notifications`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({
+      technician_id: technician.id,
+      service_order_id: 'OS-777',
+      incident_date: '2026-12-13',
+      notification_date: '2026-12-16',
+      description: 'Cabo sem identificação.',
+    }),
+  });
+  assert.equal(notifRes.status, 201);
+  const { notification } = await notifRes.json();
+  assert.equal(notification.incident_date, '2026-12-13');
+  assert.equal(notification.notification_date, '2026-12-16');
+
+  assert.ok(capturedAdminHeaders.length > 0);
+  for (const h of capturedAdminHeaders) {
+    assert.equal(h.apikey, 'sb_secret_test_key_123456');
+    assert.equal(h.authorization, undefined);
+  }
+});

@@ -1,0 +1,480 @@
+const { normalizeRole, normalizeUserRole } = require('./db');
+
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SESSION_COOKIE = 'alerta_session';
+
+function formatDateBR(isoDate) {
+  if (!isoDate) return '';
+  const [y, m, d] = String(isoDate).split('-');
+  if (!y || !m || !d) return isoDate;
+  return `${d}/${m}/${y}`;
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || '';
+  const result = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) result[k] = decodeURIComponent(v);
+  }
+  return result;
+}
+
+function buildSessionCookie(token, maxAgeSeconds = 7 * 24 * 60 * 60) {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+}
+
+function clearSessionCookie() {
+  return `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+}
+
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    let bytes = 0;
+    const MAX_BYTES = 1024 * 1024;
+
+    req.on('data', (chunk) => {
+      bytes += chunk.length;
+      if (bytes > MAX_BYTES) {
+        reject(Object.assign(new Error('Payload muito grande.'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      raw += chunk.toString('utf-8');
+    });
+
+    req.on('end', () => {
+      if (!raw.trim()) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(Object.assign(new Error('JSON inválido no corpo da requisição.'), { statusCode: 400 }));
+      }
+    });
+
+    req.on('error', (err) => reject(err));
+  });
+}
+
+function csvEscape(value) {
+  const str = String(value ?? '');
+  if (/[;"\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function createApiHandler(store) {
+  return async function handleApi(req, res, url) {
+    const { pathname, searchParams } = url;
+    const method = req.method.toUpperCase();
+
+    try {
+      // --- Public Routes ---
+      if (method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, {
+          ok: true,
+          storage: store.driver || 'sqlite',
+        });
+      }
+
+      const cookies = parseCookies(req);
+      const sessionToken = cookies[SESSION_COOKIE] || '';
+
+      // GET /api/auth/me
+      if (method === 'GET' && pathname === '/api/auth/me') {
+        const user = await store.getSessionUser(sessionToken);
+        if (user) {
+          return sendJson(res, 200, { authenticated: true, needs_setup: false, user });
+        }
+        const hasUsers = await store.hasAnyUser();
+        return sendJson(res, 200, { authenticated: false, needs_setup: !hasUsers, user: null });
+      }
+
+      // POST /api/auth/setup (creates the very first Admin account only when 0 users exist)
+      if (method === 'POST' && pathname === '/api/auth/setup') {
+        const body = await readJsonBody(req);
+        const name = String(body.name || '').trim();
+        const email = String(body.email || '').trim().toLowerCase();
+        const password = String(body.password || '');
+
+        if (name.length < 2) {
+          return sendJson(res, 400, { error: 'Informe o nome do administrador (mínimo 2 caracteres).' });
+        }
+        if (!EMAIL_REGEX.test(email)) {
+          return sendJson(res, 400, { error: 'Informe um e-mail válido.' });
+        }
+        if (password.length < 6) {
+          return sendJson(res, 400, { error: 'A senha deve ter pelo menos 6 caracteres.' });
+        }
+
+        const result = await store.registerFirstAdmin({ name, email, password });
+        return sendJson(
+          res,
+          201,
+          { authenticated: true, user: result.user },
+          { 'Set-Cookie': buildSessionCookie(result.sessionToken) }
+        );
+      }
+
+      // POST /api/auth/login
+      if (method === 'POST' && pathname === '/api/auth/login') {
+        const body = await readJsonBody(req);
+        const email = String(body.email || '').trim().toLowerCase();
+        const password = String(body.password || '');
+
+        if (!EMAIL_REGEX.test(email) || !password) {
+          return sendJson(res, 400, { error: 'Informe e-mail e senha para entrar.' });
+        }
+
+        const result = await store.login({ email, password });
+        return sendJson(
+          res,
+          200,
+          { authenticated: true, user: result.user },
+          { 'Set-Cookie': buildSessionCookie(result.sessionToken) }
+        );
+      }
+
+      // POST /api/auth/logout
+      if (method === 'POST' && pathname === '/api/auth/logout') {
+        await store.logout(sessionToken);
+        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearSessionCookie() });
+      }
+
+      // --- Authentication Guard for all other /api/* routes ---
+      const currentUser = await store.getSessionUser(sessionToken);
+      if (!currentUser) {
+        return sendJson(res, 401, { error: 'Sessão expirada ou não autenticado. Faça login.' });
+      }
+
+      const isAdmin = currentUser.role === 'admin';
+
+      // --- Admin Panel Routes (ADMIN ONLY) ---
+      if (pathname === '/api/admin/users' || pathname.startsWith('/api/admin/users/')) {
+        if (!isAdmin) {
+          return sendJson(res, 403, { error: 'Acesso restrito ao administrador.' });
+        }
+
+        if (method === 'GET' && pathname === '/api/admin/users') {
+          const users = await store.listUsers();
+          return sendJson(res, 200, { users });
+        }
+
+        if (method === 'POST' && pathname === '/api/admin/users') {
+          const body = await readJsonBody(req);
+          const name = String(body.name || '').trim();
+          const email = String(body.email || '').trim().toLowerCase();
+          const password = String(body.password || '');
+          const role = normalizeUserRole(body.role || 'user');
+
+          if (name.length < 2) {
+            return sendJson(res, 400, { error: 'Informe o nome do usuário (mínimo 2 caracteres).' });
+          }
+          if (!EMAIL_REGEX.test(email)) {
+            return sendJson(res, 400, { error: 'Informe um e-mail válido.' });
+          }
+          if (password.length < 6) {
+            return sendJson(res, 400, { error: 'A senha deve ter pelo menos 6 caracteres.' });
+          }
+          if (!role) {
+            return sendJson(res, 400, { error: 'Perfil inválido. Escolha Administrador ou Usuário.' });
+          }
+
+          const user = await store.createUser({ name, email, password, role });
+          return sendJson(res, 201, { user });
+        }
+
+        const userMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)$/);
+        if (userMatch) {
+          const targetId = decodeURIComponent(userMatch[1]);
+
+          if (method === 'PUT' || method === 'PATCH') {
+            const body = await readJsonBody(req);
+            if (body.name !== undefined && String(body.name).trim().length < 2) {
+              return sendJson(res, 400, { error: 'O nome deve ter pelo menos 2 caracteres.' });
+            }
+            if (body.role !== undefined && !normalizeUserRole(body.role)) {
+              return sendJson(res, 400, { error: 'Perfil inválido. Escolha Administrador ou Usuário.' });
+            }
+            if (body.role !== undefined && targetId === currentUser.id && normalizeUserRole(body.role) !== 'admin') {
+              return sendJson(res, 400, { error: 'Você não pode remover seu próprio acesso de administrador.' });
+            }
+            if (body.password !== undefined && body.password !== '' && String(body.password).length < 6) {
+              return sendJson(res, 400, { error: 'A nova senha deve ter pelo menos 6 caracteres.' });
+            }
+
+            const updated = await store.updateUser(targetId, {
+              name: body.name,
+              role: body.role,
+              password: body.password || undefined,
+            });
+            if (!updated) {
+              return sendJson(res, 404, { error: 'Usuário não encontrado.' });
+            }
+            return sendJson(res, 200, { user: updated });
+          }
+
+          if (method === 'DELETE') {
+            if (targetId === currentUser.id) {
+              return sendJson(res, 400, { error: 'Você não pode excluir sua própria conta enquanto está logado.' });
+            }
+            const deleted = await store.deleteUser(targetId);
+            if (!deleted) {
+              return sendJson(res, 404, { error: 'Usuário não encontrado.' });
+            }
+            return sendJson(res, 200, { deleted });
+          }
+        }
+      }
+
+      // --- Dashboard ---
+      if (method === 'GET' && pathname === '/api/dashboard') {
+        const [summary, technicians, allNotifications] = await Promise.all([
+          store.getDashboardSummary(),
+          store.listTechnicians({ includeInactive: true }),
+          store.listNotifications(),
+        ]);
+        return sendJson(res, 200, {
+          summary,
+          technicians,
+          recent_notifications: allNotifications.slice(0, 10),
+        });
+      }
+
+      // --- Technicians ---
+      if (method === 'GET' && pathname === '/api/technicians') {
+        const includeInactive = searchParams.get('include_inactive') !== 'false';
+        const search = searchParams.get('search') || '';
+        const technicians = await store.listTechnicians({ includeInactive, search });
+        return sendJson(res, 200, { technicians });
+      }
+
+      // POST /api/technicians — ADMIN ONLY
+      if (method === 'POST' && pathname === '/api/technicians') {
+        if (!isAdmin) {
+          return sendJson(res, 403, {
+            error: 'Apenas administradores podem cadastrar novos técnicos.',
+          });
+        }
+
+        const body = await readJsonBody(req);
+        const name = String(body.name || '').trim();
+        if (name.length < 2) {
+          return sendJson(res, 400, { error: 'Informe o nome completo (mínimo 2 caracteres).' });
+        }
+        const role = normalizeRole(body.role || 'Técnico');
+        if (!role) {
+          return sendJson(res, 400, { error: 'Selecione um cargo válido: Técnico ou Auxiliar.' });
+        }
+        const technician = await store.createTechnician({
+          name,
+          role,
+          active: body.active !== undefined ? Boolean(body.active) : true,
+        });
+        return sendJson(res, 201, { technician });
+      }
+
+      const techMatch = pathname.match(/^\/api\/technicians\/(\d+)$/);
+      if (techMatch) {
+        const id = Number(techMatch[1]);
+
+        if (method === 'GET') {
+          const technician = await store.getTechnicianById(id);
+          if (!technician) {
+            return sendJson(res, 404, { error: 'Técnico não encontrado.' });
+          }
+          const notifications = await store.listNotifications({ technicianId: id });
+          return sendJson(res, 200, { technician, notifications });
+        }
+
+        if (method === 'PUT' || method === 'PATCH') {
+          const body = await readJsonBody(req);
+          if (body.name !== undefined && String(body.name).trim().length < 2) {
+            return sendJson(res, 400, { error: 'O nome deve ter pelo menos 2 caracteres.' });
+          }
+          if (body.role !== undefined && !normalizeRole(body.role)) {
+            return sendJson(res, 400, { error: 'Selecione um cargo válido: Técnico ou Auxiliar.' });
+          }
+          const updated = await store.updateTechnician(id, body);
+          if (!updated) {
+            return sendJson(res, 404, { error: 'Técnico não encontrado.' });
+          }
+          return sendJson(res, 200, { technician: updated });
+        }
+
+        if (method === 'DELETE') {
+          const deleted = await store.deleteTechnician(id);
+          if (!deleted) {
+            return sendJson(res, 404, { error: 'Técnico não encontrado.' });
+          }
+          return sendJson(res, 200, { deleted });
+        }
+      }
+
+      // --- Notifications ---
+      if (method === 'GET' && pathname === '/api/notifications/export') {
+        const technicianId = searchParams.get('technician_id');
+        const search = searchParams.get('search') || '';
+        const dateFrom = searchParams.get('date_from') || '';
+        const dateTo = searchParams.get('date_to') || '';
+        const notifications = await store.listNotifications({ technicianId, search, dateFrom, dateTo });
+
+        const header = [
+          'ID',
+          'Data do Ocorrido',
+          'Data da Notificação',
+          'Nome',
+          'Cargo',
+          'Alerta Nº',
+          'Total Alertas',
+          'ID Ordem de Serviço',
+          'Descrição do Ocorrido',
+        ].join(';');
+
+        const rows = notifications.map((n) =>
+          [
+            n.id,
+            formatDateBR(n.incident_date || n.notification_date),
+            formatDateBR(n.notification_date),
+            n.technician_name,
+            n.technician_role || 'Técnico',
+            n.alert_sequence,
+            n.technician_total_alerts,
+            n.service_order_id,
+            n.description,
+          ]
+            .map(csvEscape)
+            .join(';')
+        );
+
+        const csv = '\uFEFF' + [header, ...rows].join('\r\n');
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="notificacoes-tecnicos.csv"',
+          'Cache-Control': 'no-store',
+        });
+        return res.end(csv);
+      }
+
+      if (method === 'GET' && pathname === '/api/notifications') {
+        const technicianId = searchParams.get('technician_id');
+        const search = searchParams.get('search') || '';
+        const dateFrom = searchParams.get('date_from') || '';
+        const dateTo = searchParams.get('date_to') || '';
+        const notifications = await store.listNotifications({ technicianId, search, dateFrom, dateTo });
+        return sendJson(res, 200, { notifications });
+      }
+
+      if (method === 'POST' && pathname === '/api/notifications') {
+        const body = await readJsonBody(req);
+        const technicianId = Number(body.technician_id);
+        const serviceOrderId = String(body.service_order_id || '').trim();
+        const incidentDate = String(body.incident_date || '').trim();
+        const notificationDate = String(body.notification_date || '').trim();
+        const description = String(body.description || '').trim();
+
+        if (!Number.isInteger(technicianId) || technicianId <= 0) {
+          return sendJson(res, 400, { error: 'Selecione um técnico ou auxiliar válido.' });
+        }
+        if (!serviceOrderId) {
+          return sendJson(res, 400, { error: 'Informe o ID da ordem de serviço.' });
+        }
+        if (!DATE_REGEX.test(incidentDate)) {
+          return sendJson(res, 400, { error: 'Informe a data do ocorrido no formato DD/MM/AAAA.' });
+        }
+        if (!DATE_REGEX.test(notificationDate)) {
+          return sendJson(res, 400, { error: 'Informe a data da notificação no formato DD/MM/AAAA.' });
+        }
+        if (description.length < 3) {
+          return sendJson(res, 400, { error: 'Descreva o ocorrido (mínimo 3 caracteres).' });
+        }
+
+        const result = await store.createNotification({
+          technician_id: technicianId,
+          service_order_id: serviceOrderId,
+          incident_date: incidentDate,
+          notification_date: notificationDate,
+          description,
+        });
+
+        if (result.error === 'NOT_FOUND_TECH') {
+          return sendJson(res, 404, { error: 'Profissional selecionado não encontrado.' });
+        }
+
+        return sendJson(res, 201, { notification: result.data });
+      }
+
+      const notifMatch = pathname.match(/^\/api\/notifications\/(\d+)$/);
+      if (notifMatch) {
+        const id = Number(notifMatch[1]);
+
+        if (method === 'GET') {
+          const notification = await store.getNotificationById(id);
+          if (!notification) {
+            return sendJson(res, 404, { error: 'Notificação não encontrada.' });
+          }
+          return sendJson(res, 200, { notification });
+        }
+
+        if (method === 'PUT' || method === 'PATCH') {
+          const body = await readJsonBody(req);
+          if (body.service_order_id !== undefined && !String(body.service_order_id).trim()) {
+            return sendJson(res, 400, { error: 'O ID da ordem de serviço não pode ficar vazio.' });
+          }
+          if (body.incident_date !== undefined && !DATE_REGEX.test(String(body.incident_date).trim())) {
+            return sendJson(res, 400, { error: 'Informe a data do ocorrido no formato DD/MM/AAAA.' });
+          }
+          if (body.notification_date !== undefined && !DATE_REGEX.test(String(body.notification_date).trim())) {
+            return sendJson(res, 400, { error: 'Informe a data da notificação no formato DD/MM/AAAA.' });
+          }
+          if (body.description !== undefined && String(body.description).trim().length < 3) {
+            return sendJson(res, 400, { error: 'A descrição deve ter pelo menos 3 caracteres.' });
+          }
+
+          const result = await store.updateNotification(id, body);
+          if (result.error === 'NOT_FOUND') {
+            return sendJson(res, 404, { error: 'Notificação não encontrada.' });
+          }
+          if (result.error === 'NOT_FOUND_TECH') {
+            return sendJson(res, 404, { error: 'Profissional selecionado não encontrado.' });
+          }
+          return sendJson(res, 200, { notification: result.data });
+        }
+
+        if (method === 'DELETE') {
+          const deleted = await store.deleteNotification(id);
+          if (!deleted) {
+            return sendJson(res, 404, { error: 'Notificação não encontrada.' });
+          }
+          return sendJson(res, 200, { deleted });
+        }
+      }
+
+      return sendJson(res, 404, { error: 'Rota da API não encontrada.' });
+    } catch (err) {
+      const status = err.statusCode || 500;
+      return sendJson(res, status, { error: err.message || 'Erro interno no servidor.' });
+    }
+  };
+}
+
+module.exports = { createApiHandler };

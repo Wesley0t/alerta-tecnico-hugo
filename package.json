@@ -1,0 +1,14 @@
+{
+  "name": "app-hugo-notificacoes",
+  "version": "1.0.0",
+  "description": "Painel gerencial de notificações e alertas para técnicos de campo de provedor de internet",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --no-warnings src/server.js",
+    "dev": "node --no-warnings --watch src/server.js",
+    "test": "node --no-warnings --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
