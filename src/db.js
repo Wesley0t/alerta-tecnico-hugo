@@ -2,23 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
-
-const VALID_ROLES = ['Técnico', 'Auxiliar'];
-const VALID_USER_ROLES = ['admin', 'user'];
-
-function normalizeRole(role) {
-  const cleaned = String(role || '').trim().toLowerCase();
-  if (cleaned === 'auxiliar') return 'Auxiliar';
-  if (cleaned === 'técnico' || cleaned === 'tecnico') return 'Técnico';
-  return null;
-}
-
-function normalizeUserRole(role) {
-  const cleaned = String(role || '').trim().toLowerCase();
-  if (cleaned === 'admin' || cleaned === 'administrador') return 'admin';
-  if (cleaned === 'user' || cleaned === 'usuario' || cleaned === 'usuário') return 'user';
-  return null;
-}
+const { VALID_ROLES, VALID_USER_ROLES, normalizeRole, normalizeUserRole } = require('./roles');
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -179,6 +163,12 @@ function createDatabase(dbPath) {
       return null;
     }
     return mapUser(row);
+  }
+
+  function getSession(sessionToken) {
+    const user = getSessionUser(sessionToken);
+    if (!user) return null;
+    return { user, refreshedSessionToken: null };
   }
 
   function logout(sessionToken) {
@@ -574,6 +564,7 @@ function createDatabase(dbPath) {
     registerFirstAdmin,
     login,
     getSessionUser,
+    getSession,
     logout,
     listUsers,
     createUser,

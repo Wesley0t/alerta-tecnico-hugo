@@ -1,4 +1,4 @@
-const { normalizeRole, normalizeUserRole } = require('./db');
+const { normalizeRole, normalizeUserRole } = require('./roles');
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -24,12 +24,21 @@ function parseCookies(req) {
   return result;
 }
 
-function buildSessionCookie(token, maxAgeSeconds = 7 * 24 * 60 * 60) {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+function isSecureRequest(req) {
+  return (
+    process.env.VERCEL === '1' ||
+    String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https'
+  );
 }
 
-function clearSessionCookie() {
-  return `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+function buildSessionCookie(token, req, maxAgeSeconds = 7 * 24 * 60 * 60) {
+  const securePart = isSecureRequest(req) ? '; Secure' : '';
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${securePart}`;
+}
+
+function clearSessionCookie(req) {
+  const securePart = isSecureRequest(req) ? '; Secure' : '';
+  return `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${securePart}`;
 }
 
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
@@ -43,6 +52,27 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
 }
 
 function readJsonBody(req) {
+  if (req.body !== undefined) {
+    if (typeof req.body === 'string') {
+      try {
+        return Promise.resolve(req.body.trim() ? JSON.parse(req.body) : {});
+      } catch {
+        return Promise.reject(Object.assign(new Error('JSON inválido no corpo da requisição.'), { statusCode: 400 }));
+      }
+    }
+    if (Buffer.isBuffer(req.body)) {
+      const str = req.body.toString('utf-8');
+      try {
+        return Promise.resolve(str.trim() ? JSON.parse(str) : {});
+      } catch {
+        return Promise.reject(Object.assign(new Error('JSON inválido no corpo da requisição.'), { statusCode: 400 }));
+      }
+    }
+    if (req.body && typeof req.body === 'object') {
+      return Promise.resolve(req.body);
+    }
+  }
+
   return new Promise((resolve, reject) => {
     let raw = '';
     let bytes = 0;
@@ -101,9 +131,12 @@ function createApiHandler(store) {
 
       // GET /api/auth/me
       if (method === 'GET' && pathname === '/api/auth/me') {
-        const user = await store.getSessionUser(sessionToken);
-        if (user) {
-          return sendJson(res, 200, { authenticated: true, needs_setup: false, user });
+        const session = await (store.getSession ? store.getSession(sessionToken) : null);
+        if (session && session.user) {
+          const headers = session.refreshedSessionToken
+            ? { 'Set-Cookie': buildSessionCookie(session.refreshedSessionToken, req) }
+            : {};
+          return sendJson(res, 200, { authenticated: true, needs_setup: false, user: session.user }, headers);
         }
         const hasUsers = await store.hasAnyUser();
         return sendJson(res, 200, { authenticated: false, needs_setup: !hasUsers, user: null });
@@ -131,7 +164,7 @@ function createApiHandler(store) {
           res,
           201,
           { authenticated: true, user: result.user },
-          { 'Set-Cookie': buildSessionCookie(result.sessionToken) }
+          { 'Set-Cookie': buildSessionCookie(result.sessionToken, req) }
         );
       }
 
@@ -150,20 +183,24 @@ function createApiHandler(store) {
           res,
           200,
           { authenticated: true, user: result.user },
-          { 'Set-Cookie': buildSessionCookie(result.sessionToken) }
+          { 'Set-Cookie': buildSessionCookie(result.sessionToken, req) }
         );
       }
 
       // POST /api/auth/logout
       if (method === 'POST' && pathname === '/api/auth/logout') {
         await store.logout(sessionToken);
-        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearSessionCookie() });
+        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearSessionCookie(req) });
       }
 
       // --- Authentication Guard for all other /api/* routes ---
-      const currentUser = await store.getSessionUser(sessionToken);
+      const activeSession = await (store.getSession ? store.getSession(sessionToken) : null);
+      const currentUser = activeSession ? activeSession.user : null;
       if (!currentUser) {
         return sendJson(res, 401, { error: 'Sessão expirada ou não autenticado. Faça login.' });
+      }
+      if (activeSession.refreshedSessionToken) {
+        res.setHeader('Set-Cookie', buildSessionCookie(activeSession.refreshedSessionToken, req));
       }
 
       const isAdmin = currentUser.role === 'admin';

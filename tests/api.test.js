@@ -186,6 +186,13 @@ test('Supabase store: Auth Admin/Login + incident_date + sb_secret_ header compl
           user: found,
         });
       }
+      if (url.pathname === '/auth/v1/user' && req.method === 'GET') {
+        const authHeader = String(req.headers.authorization || '');
+        const token = authHeader.replace(/^Bearer\s+/i, '');
+        const found = authUsers.find((u) => `access-${u.id}` === token);
+        if (!found) return send(401, { msg: 'Invalid token' });
+        return send(200, found);
+      }
       if (url.pathname === '/rest/v1/technicians' && req.method === 'POST') {
         const row = { id: nextTechId++, ...body, created_at: '2026-12-16T00:00:00Z', updated_at: '2026-12-16T00:00:00Z' };
         technicians.push(row);
@@ -279,6 +286,20 @@ test('Supabase store: Auth Admin/Login + incident_date + sb_secret_ header compl
   const { notification } = await notifRes.json();
   assert.equal(notification.incident_date, '2026-12-13');
   assert.equal(notification.notification_date, '2026-12-16');
+
+  // Verify stateless cold-start session continuity (simulates a second Vercel serverless instance)
+  const { server: coldServer, baseUrl: coldBaseUrl } = await startTestServer({
+    supabaseConfig: {
+      url: mockUrl,
+      secretKey: 'sb_secret_test_key_123456',
+      publishableKey: 'sb_publishable_test_key_123456',
+    },
+  });
+  t.after(() => coldServer.close());
+  const coldMe = await (await fetch(`${coldBaseUrl}/api/auth/me`, { headers: { Cookie: adminCookie } })).json();
+  assert.equal(coldMe.authenticated, true);
+  assert.equal(coldMe.user.email, 'admin@supa.test');
+  assert.equal(coldMe.user.role, 'admin');
 
   assert.ok(capturedAdminHeaders.length > 0);
   for (const h of capturedAdminHeaders) {

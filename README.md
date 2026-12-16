@@ -26,6 +26,18 @@ O schema completo já foi aplicado no projeto Supabase **`BD-Alerta-Tecnico`** (
 
 > Sem `.env` configurado, o sistema continua funcionando normalmente em modo local usando SQLite (`data/database.sqlite`).
 
+## Deploy na Vercel
+
+O projeto já inclui `vercel.json`, entrypoint serverless em `api/index.js` e sessão *stateless* em cookie criptografado (`AES-256-GCM`) compatível com serverless e HTTPS/PWA.
+
+1. Importe o repositório `Wesley0t/alerta-tecnico-hugo` na Vercel (Framework Preset: **Other**, sem comando de build).
+2. Em **Settings → Environment Variables**, adicione:
+   - `DB_CLIENT` = `supabase`
+   - `SUPABASE_URL` = `https://cgompcmqvkxswkjixgfi.supabase.co`
+   - `SUPABASE_SECRET_KEY` = *(sua chave `sb_secret_...`)*
+   - `SUPABASE_PUBLISHABLE_KEY` = `sb_publishable_MRhg9H1snN6T61na887FhA_md70YQ8U`
+3. Faça o deploy — o app já funcionará em HTTPS pronto para instalar como PWA no Android!
+
 ## Testes automatizados
 
 ```bash

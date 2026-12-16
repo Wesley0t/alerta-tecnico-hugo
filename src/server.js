@@ -31,12 +31,14 @@ function resolveStore({ dbPath, supabaseConfig } = {}) {
   const supaUrl = process.env.SUPABASE_URL || '';
   const supaSecret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
   const supaPublishable = process.env.SUPABASE_PUBLISHABLE_KEY || '';
+  const sessionSecret = process.env.SESSION_SECRET || '';
 
   if (client === 'supabase' || (!client && supaUrl && supaSecret)) {
     return createSupabaseStore({
       url: supaUrl,
       secretKey: supaSecret,
       publishableKey: supaPublishable,
+      sessionSecret,
     });
   }
 

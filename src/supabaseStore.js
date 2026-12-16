@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const { normalizeRole, normalizeUserRole } = require('./db');
+const { normalizeRole, normalizeUserRole } = require('./roles');
 
 function sanitizePostgrestSearch(input) {
   return String(input || '')
@@ -36,20 +36,58 @@ function mapAuthUser(raw) {
   };
 }
 
-function createSupabaseStore({ url, secretKey, publishableKey = '' }) {
+function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecret = '' }) {
   const baseUrl = String(url || '').replace(/\/+$/, '');
   const apiKey = String(secretKey || '').trim();
   const authClientKey = String(publishableKey || secretKey || '').trim();
 
   if (!baseUrl || !apiKey) {
     throw new Error(
-      'Configuração do Supabase incompleta: defina SUPABASE_URL e SUPABASE_SECRET_KEY no arquivo .env.'
+      'Configuração do Supabase incompleta: defina SUPABASE_URL e SUPABASE_SECRET_KEY nas variáveis de ambiente.'
     );
   }
 
-  // Server-side session map (cookie token -> { accessToken, refreshToken, user, verifiedAt })
-  const sessions = new Map();
-  const VERIFY_TTL_MS = 60 * 1000;
+  // Stateless AES-256-GCM encryption key for HttpOnly session cookies (serverless-safe on Vercel)
+  const cipherKey = crypto
+    .createHash('sha256')
+    .update(`alerta-tecnico-session:${sessionSecret || apiKey}`)
+    .digest();
+
+  // Short-lived warm cache (30s) to avoid redundant /auth/v1/user roundtrips in burst requests
+  const verifiedCache = new Map();
+  const VERIFY_TTL_MS = 30 * 1000;
+
+  function hashToken(token) {
+    return crypto.createHash('sha256').update(String(token)).digest('hex');
+  }
+
+  function sealSession({ accessToken, refreshToken }) {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', cipherKey, iv);
+    const plaintext = JSON.stringify({ a: accessToken, r: refreshToken || '' });
+    const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return Buffer.concat([iv, tag, encrypted]).toString('base64url');
+  }
+
+  function unsealSession(sealedToken) {
+    if (!sealedToken || typeof sealedToken !== 'string') return null;
+    try {
+      const buf = Buffer.from(sealedToken, 'base64url');
+      if (buf.length <= 28) return null;
+      const iv = buf.subarray(0, 12);
+      const tag = buf.subarray(12, 28);
+      const ciphertext = buf.subarray(28);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', cipherKey, iv);
+      decipher.setAuthTag(tag);
+      const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+      const parsed = JSON.parse(plaintext);
+      if (!parsed || typeof parsed.a !== 'string' || !parsed.a) return null;
+      return { accessToken: parsed.a, refreshToken: String(parsed.r || '') };
+    } catch {
+      return null;
+    }
+  }
 
   function buildAdminHeaders(extra = {}) {
     const headers = {
@@ -65,13 +103,12 @@ function createSupabaseStore({ url, secretKey, publishableKey = '' }) {
   }
 
   function buildAuthHeaders(extra = {}) {
-    const headers = {
+    return {
       apikey: authClientKey,
       'Content-Type': 'application/json',
       Accept: 'application/json',
       ...extra,
     };
-    return headers;
   }
 
   async function requestRest(resourcePath, { method = 'GET', query = null, body = null, headers = {} } = {}) {
@@ -139,14 +176,19 @@ function createSupabaseStore({ url, secretKey, publishableKey = '' }) {
       }
 
       const err = new Error(friendly);
-      err.statusCode = res.status === 400 && lower.includes('invalid login') ? 401 : res.status >= 400 && res.status < 500 ? res.status : 502;
+      err.statusCode =
+        res.status === 400 && lower.includes('invalid login')
+          ? 401
+          : res.status >= 400 && res.status < 500
+            ? res.status
+            : 502;
       throw err;
     }
 
     return parsed;
   }
 
-  // --- Auth & Admin Users ---
+  // --- Auth & Admin Users (Stateless, Vercel Serverless compatible) ---
   async function hasAnyUser() {
     const data = await requestAuth('admin/users?page=1&per_page=1', { admin: true });
     return Array.isArray(data?.users) && data.users.length > 0;
@@ -171,68 +213,68 @@ function createSupabaseStore({ url, secretKey, publishableKey = '' }) {
     });
 
     const user = mapAuthUser(data.user);
-    const sessionToken = crypto.randomBytes(32).toString('hex');
-    sessions.set(sessionToken, {
+    const sessionToken = sealSession({
       accessToken: data.access_token,
       refreshToken: data.refresh_token,
-      user,
-      verifiedAt: Date.now(),
     });
+    verifiedCache.set(hashToken(data.access_token), { user, verifiedAt: Date.now() });
     return { sessionToken, user };
   }
 
-  async function getSessionUser(sessionToken) {
-    if (!sessionToken) return null;
-    const entry = sessions.get(sessionToken);
-    if (!entry) return null;
+  async function getSession(sessionToken) {
+    const payload = unsealSession(sessionToken);
+    if (!payload) return null;
 
-    if (Date.now() - entry.verifiedAt < VERIFY_TTL_MS) {
-      return entry.user;
+    const cacheKey = hashToken(payload.accessToken);
+    const cached = verifiedCache.get(cacheKey);
+    if (cached && Date.now() - cached.verifiedAt < VERIFY_TTL_MS) {
+      return { user: cached.user, refreshedSessionToken: null };
     }
 
     try {
       const rawUser = await requestAuth('user', {
-        headers: { Authorization: `Bearer ${entry.accessToken}` },
+        headers: { Authorization: `Bearer ${payload.accessToken}` },
       });
-      entry.user = mapAuthUser(rawUser);
-      entry.verifiedAt = Date.now();
-      return entry.user;
+      const user = mapAuthUser(rawUser);
+      verifiedCache.set(cacheKey, { user, verifiedAt: Date.now() });
+      return { user, refreshedSessionToken: null };
     } catch {
-      // Try refreshing token before expiring the session
-      if (entry.refreshToken) {
-        try {
-          const refreshed = await requestAuth('token?grant_type=refresh_token', {
-            method: 'POST',
-            body: { refresh_token: entry.refreshToken },
-          });
-          entry.accessToken = refreshed.access_token;
-          entry.refreshToken = refreshed.refresh_token;
-          entry.user = mapAuthUser(refreshed.user);
-          entry.verifiedAt = Date.now();
-          return entry.user;
-        } catch {
-          sessions.delete(sessionToken);
-          return null;
-        }
+      verifiedCache.delete(cacheKey);
+      if (!payload.refreshToken) return null;
+      try {
+        const refreshed = await requestAuth('token?grant_type=refresh_token', {
+          method: 'POST',
+          body: { refresh_token: payload.refreshToken },
+        });
+        const user = mapAuthUser(refreshed.user);
+        const refreshedSessionToken = sealSession({
+          accessToken: refreshed.access_token,
+          refreshToken: refreshed.refresh_token,
+        });
+        verifiedCache.set(hashToken(refreshed.access_token), { user, verifiedAt: Date.now() });
+        return { user, refreshedSessionToken };
+      } catch {
+        return null;
       }
-      sessions.delete(sessionToken);
-      return null;
     }
   }
 
+  async function getSessionUser(sessionToken) {
+    const session = await getSession(sessionToken);
+    return session ? session.user : null;
+  }
+
   async function logout(sessionToken) {
-    if (!sessionToken) return;
-    const entry = sessions.get(sessionToken);
-    sessions.delete(sessionToken);
-    if (entry?.accessToken) {
-      try {
-        await requestAuth('logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${entry.accessToken}` },
-        });
-      } catch {
-        // Ignore logout network errors after local revocation
-      }
+    const payload = unsealSession(sessionToken);
+    if (!payload) return;
+    verifiedCache.delete(hashToken(payload.accessToken));
+    try {
+      await requestAuth('logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${payload.accessToken}` },
+      });
+    } catch {
+      // Ignore network errors during logout
     }
   }
 
@@ -289,11 +331,10 @@ function createSupabaseStore({ url, secretKey, publishableKey = '' }) {
     });
     const updatedUser = mapAuthUser(updatedRaw.user || updatedRaw);
 
-    // Update cached sessions for this user immediately so role changes take effect right away
-    for (const [, entry] of sessions) {
+    // Clear warm cache for this user so updated role takes effect immediately
+    for (const [k, entry] of verifiedCache) {
       if (entry.user.id === updatedUser.id) {
-        entry.user = updatedUser;
-        entry.verifiedAt = 0;
+        verifiedCache.delete(k);
       }
     }
     return updatedUser;
@@ -301,10 +342,9 @@ function createSupabaseStore({ url, secretKey, publishableKey = '' }) {
 
   async function deleteUser(id) {
     const targetId = String(id);
-    // Invalidate active sessions for deleted user first
-    for (const [token, entry] of sessions) {
+    for (const [k, entry] of verifiedCache) {
       if (entry.user.id === targetId) {
-        sessions.delete(token);
+        verifiedCache.delete(k);
       }
     }
     await requestAuth(`admin/users/${encodeURIComponent(targetId)}`, {
@@ -578,7 +618,7 @@ function createSupabaseStore({ url, secretKey, publishableKey = '' }) {
   }
 
   function close() {
-    sessions.clear();
+    verifiedCache.clear();
   }
 
   return {
@@ -586,6 +626,7 @@ function createSupabaseStore({ url, secretKey, publishableKey = '' }) {
     hasAnyUser,
     registerFirstAdmin,
     login,
+    getSession,
     getSessionUser,
     logout,
     listUsers,
