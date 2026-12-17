@@ -26,6 +26,7 @@
     },
     drawerTechId: null,
     confirmCallback: null,
+    activeMenuNotifId: null,
     calendar: {
       targetInputId: null,
       year: new Date().getFullYear(),
@@ -83,6 +84,8 @@
       '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>',
     trash:
       '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>',
+    dots:
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>',
   };
 
   function applyTheme(theme) {
@@ -103,8 +106,13 @@
     document.querySelectorAll('[data-toggle-theme]').forEach((btn) => {
       const icon = btn.querySelector('.theme-icon');
       const label = btn.querySelector('.theme-label');
+      const fullLabel = btn.querySelector('.theme-label-full');
       if (icon) icon.innerHTML = resolved === 'dark' ? SUN_SVG : MOON_SVG;
       if (label) label.textContent = resolved === 'dark' ? 'Claro' : 'Escuro';
+      if (fullLabel) {
+        fullLabel.textContent =
+          resolved === 'dark' ? 'Mudar para tema claro' : 'Mudar para tema escuro';
+      }
       btn.setAttribute(
         'title',
         resolved === 'dark' ? 'Mudar para tema claro' : 'Mudar para tema escuro'
@@ -126,9 +134,9 @@
   // --- PWA Registration & Android/Desktop Install Prompt ---
   function setInstallButtonsVisible(visible) {
     const sidebarWrap = document.getElementById('sidebar-install-wrap');
-    const topbarBtn = document.getElementById('btn-install-topbar');
+    const popInstall = document.getElementById('btn-popover-install');
     if (sidebarWrap) sidebarWrap.hidden = !visible;
-    if (topbarBtn) topbarBtn.hidden = !visible;
+    if (popInstall) popInstall.hidden = !visible;
   }
 
   function initPWA() {
@@ -238,6 +246,30 @@
     return `${d}/${m}/${y}`;
   }
 
+  function formatDateCompactBR(isoDate) {
+    if (!isoDate) return '—';
+    const [y, m, d] = String(isoDate).split('-');
+    if (!y || !m || !d) return isoDate;
+    const currentYear = String(new Date().getFullYear());
+    return y === currentYear ? `${d}/${m}` : `${d}/${m}/${y.slice(-2)}`;
+  }
+
+  function isoDaysAgo(days) {
+    const dt = new Date();
+    dt.setDate(dt.getDate() - days);
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function isoStartOfMonth() {
+    const dt = new Date();
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}-01`;
+  }
+
   function parseBRDateToIso(brValue) {
     const str = String(brValue || '').trim();
     if (!str) return '';
@@ -280,10 +312,29 @@
     return 'alert-badge-ok';
   }
 
+  function severityRowClass(count) {
+    if (count >= 3) return 'severity-critical';
+    if (count >= 1) return 'severity-warn';
+    return 'severity-ok';
+  }
+
+  function severitySymbol(count) {
+    if (count >= 3) return '⚠';
+    if (count >= 1) return '!';
+    return '✓';
+  }
+
   function alertCountLabel(count) {
     if (count === 0) return '0 alertas';
     if (count === 1) return '1 alerta';
     return `${count} alertas`;
+  }
+
+  function alertBadgeHtml(count, compact = false) {
+    const sym = severitySymbol(count);
+    const cls = alertBadgeClass(count);
+    const label = compact ? `${sym} ${count}` : `${sym} ${alertCountLabel(count)}`;
+    return `<span class="alert-badge ${cls}" title="${alertCountLabel(count)}">${label}</span>`;
   }
 
   function roleBadgeHtml(role) {
@@ -674,27 +725,24 @@
       techListEl.innerHTML = state.technicians
         .map((t) => {
           const lastAlertText = t.last_notification_date
-            ? `Último alerta: ${formatDateBR(t.last_notification_date)}`
-            : 'Sem alertas';
+            ? `${t.role || 'Técnico'} · último ${formatDateCompactBR(t.last_notification_date)}`
+            : `${t.role || 'Técnico'} · sem alertas`;
 
           return `
-            <div class="tech-counter-row">
+            <div class="tech-counter-row ${severityRowClass(t.notification_count)}">
               <div class="tech-row-main" data-action="open-history" data-id="${t.id}">
                 <div class="avatar">${escapeHtml(getInitials(t.name))}</div>
                 <div class="tech-row-info">
                   <div class="tech-row-name">
                     <span>${escapeHtml(t.name)}</span>
-                    ${roleBadgeHtml(t.role)}
                     ${!t.active ? '<span class="status-pill status-inactive">Inativo</span>' : ''}
                   </div>
                   <div class="tech-row-sub">${escapeHtml(lastAlertText)}</div>
                 </div>
               </div>
               <div class="tech-row-actions">
-                <span class="alert-badge ${alertBadgeClass(t.notification_count)}" title="Total de alertas enviados">
-                  ${alertCountLabel(t.notification_count)}
-                </span>
-                <button class="btn btn-action-notify btn-sm" data-action="notify-tech" data-id="${t.id}" title="Inserir nova notificação para ${escapeHtml(t.name)}">
+                ${alertBadgeHtml(t.notification_count, true)}
+                <button class="btn btn-action-notify btn-sm tech-bell-btn" data-action="notify-tech" data-id="${t.id}" aria-label="Alertar ${escapeHtml(t.name)}" title="Inserir nova notificação para ${escapeHtml(t.name)}">
                   ${ICONS.bellPlus}
                   <span>Alertar</span>
                 </button>
@@ -716,36 +764,12 @@
             </svg>
           </div>
           <h3>Nenhuma notificação registrada</h3>
-          <p>Use o botão <strong>Nova Notificação</strong> no topo para registrar o primeiro alerta.</p>
+          <p>Use o botão <strong>+</strong> para registrar o primeiro alerta.</p>
         </div>
       `;
     } else {
       recentEl.innerHTML = state.recentNotifications
-        .map(
-          (n) => `
-          <article class="recent-item">
-            <div class="recent-top">
-              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                <span class="recent-tech" data-action="open-history" data-id="${n.technician_id}">${escapeHtml(n.technician_name)}</span>
-                ${roleBadgeHtml(n.technician_role)}
-              </div>
-              <span class="seq-pill">${n.alert_sequence}º alerta</span>
-            </div>
-            <div class="recent-dates-strip">
-              <span><strong>Ocorrido</strong><code>${formatDateBR(n.incident_date || n.notification_date)}</code></span>
-              <span><strong>Notificação</strong><code>${formatDateBR(n.notification_date)}</code></span>
-            </div>
-            <p class="recent-desc">${escapeHtml(n.description)}</p>
-            <div class="recent-bottom">
-              <span class="os-pill">OS: ${escapeHtml(n.service_order_id)}</span>
-              <div class="table-actions">
-                <button class="btn btn-action-copy btn-sm" data-action="copy-notif" data-id="${n.id}" title="Copiar texto do aviso">${ICONS.copy}<span>Copiar</span></button>
-                <button class="btn btn-action-edit btn-sm" data-action="edit-notif" data-id="${n.id}" title="Editar notificação">${ICONS.edit}<span>Editar</span></button>
-              </div>
-            </div>
-          </article>
-        `
-        )
+        .map((n) => renderCompactNotificationItem(n, 'recent-item'))
         .join('');
     }
   }
@@ -777,6 +801,35 @@
         .join('');
   }
 
+  function renderCompactNotificationItem(n, cardClass = 'notif-mobile-card') {
+    const desc = String(n.description || '');
+    const isLong = desc.length > 92 || desc.includes('\n');
+    const incShort = formatDateCompactBR(n.incident_date || n.notification_date);
+    const notShort = formatDateCompactBR(n.notification_date);
+
+    return `
+      <article class="${cardClass}">
+        <div class="notif-card-head">
+          <div class="notif-card-title-group">
+            <button type="button" class="recent-tech" style="background:none; border:none; padding:0; text-align:left; font-size:14.5px;" data-action="open-history" data-id="${n.technician_id}">${escapeHtml(n.technician_name)}</button>
+            <span class="seq-pill">${n.alert_sequence}º alerta</span>
+          </div>
+          <div class="notif-card-right">
+            <span class="os-pill">OS ${escapeHtml(n.service_order_id)}</span>
+            <button type="button" class="menu-dots-btn" data-action="open-notif-menu" data-id="${n.id}" aria-label="Ações da notificação" aria-haspopup="menu" title="Mais ações">
+              ${ICONS.dots}
+            </button>
+          </div>
+        </div>
+        <div class="notif-inline-dates">
+          Ocorrido <strong>${incShort}</strong> · Notificado <strong>${notShort}</strong>
+        </div>
+        <p class="notif-card-desc">${escapeHtml(desc)}</p>
+        ${isLong ? '<button type="button" class="ver-mais-btn" data-action="toggle-desc">Ver mais</button>' : ''}
+      </article>
+    `;
+  }
+
   function renderNotificationsTable() {
     const wrap = document.getElementById('notifications-table-wrap');
     if (!state.notifications.length) {
@@ -791,7 +844,7 @@
           <p>${
             hasFilters
               ? 'Tente limpar os filtros ou ajustar o período de busca.'
-              : 'Use o botão Nova Notificação no topo para registrar o primeiro alerta.'
+              : 'Use o botão + para registrar o primeiro alerta.'
           }</p>
           ${
             hasFilters
@@ -803,8 +856,8 @@
       return;
     }
 
-    wrap.innerHTML = `
-      <table class="responsive-table">
+    const desktopTableHtml = `
+      <table class="notif-desktop-table">
         <thead>
           <tr>
             <th>Ocorrido</th>
@@ -821,27 +874,27 @@
             .map(
               (n) => `
             <tr>
-              <td data-label="Ocorrido" style="white-space:nowrap; font-family:var(--font-mono); font-size:12.5px;">${formatDateBR(n.incident_date || n.notification_date)}</td>
-              <td data-label="Notificação" style="white-space:nowrap; font-family:var(--font-mono); font-size:12.5px; color:var(--text-secondary);">${formatDateBR(n.notification_date)}</td>
-              <td data-label="Profissional">
+              <td style="white-space:nowrap; font-family:var(--font-mono); font-size:12.5px;">${formatDateBR(n.incident_date || n.notification_date)}</td>
+              <td style="white-space:nowrap; font-family:var(--font-mono); font-size:12.5px; color:var(--text-secondary);">${formatDateBR(n.notification_date)}</td>
+              <td>
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                   <button class="link-btn" data-action="open-history" data-id="${n.technician_id}" style="text-align:left; font-size:13.5px;">
                     ${escapeHtml(n.technician_name)}
                   </button>
                   ${roleBadgeHtml(n.technician_role)}
                 </div>
-                <div style="font-size:11.5px; color:var(--text-muted);">
+                <div style="font-size:12px; color:var(--text-muted);">
                   Total: ${alertCountLabel(n.technician_total_alerts)}
                 </div>
               </td>
-              <td data-label="Alerta" style="white-space:nowrap;">
+              <td style="white-space:nowrap;">
                 <span class="seq-pill">${n.alert_sequence}º alerta</span>
               </td>
-              <td data-label="ID da OS" style="white-space:nowrap;">
+              <td style="white-space:nowrap;">
                 <span class="os-pill">${escapeHtml(n.service_order_id)}</span>
               </td>
-              <td data-label="Descrição" class="desc-cell cell-block">${escapeHtml(n.description)}</td>
-              <td class="cell-actions">
+              <td class="desc-cell">${escapeHtml(n.description)}</td>
+              <td>
                 <div class="table-actions">
                   <button class="btn btn-action-copy btn-sm" data-action="copy-notif" data-id="${n.id}" title="Copiar texto para enviar ao técnico">${ICONS.copy}<span>Copiar</span></button>
                   <button class="btn btn-action-edit btn-sm" data-action="edit-notif" data-id="${n.id}" title="Editar notificação">${ICONS.edit}<span>Editar</span></button>
@@ -855,6 +908,14 @@
         </tbody>
       </table>
     `;
+
+    const mobileCardsHtml = `
+      <div class="notif-mobile-list">
+        ${state.notifications.map((n) => renderCompactNotificationItem(n, 'notif-mobile-card')).join('')}
+      </div>
+    `;
+
+    wrap.innerHTML = desktopTableHtml + mobileCardsHtml;
   }
 
   function renderTechniciansGrid() {
@@ -888,7 +949,7 @@
     grid.innerHTML = list
       .map(
         (t) => `
-      <article class="tech-card${t.active ? '' : ' inactive'}">
+      <article class="tech-card ${severityRowClass(t.notification_count)}${t.active ? '' : ' inactive'}">
         <div class="tech-card-top">
           <div class="tech-card-identity">
             <div class="avatar">${escapeHtml(getInitials(t.name))}</div>
@@ -904,14 +965,12 @@
 
         <div class="tech-card-stats">
           <div>
-            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Notificações</div>
-            <div style="font-size:12px; color:var(--text-secondary);">
+            <div style="font-size:12px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Notificações</div>
+            <div style="font-size:13px; color:var(--text-secondary);">
               ${t.last_notification_date ? `Última em ${formatDateBR(t.last_notification_date)}` : 'Nenhum alerta registrado'}
             </div>
           </div>
-          <span class="alert-badge ${alertBadgeClass(t.notification_count)}">
-            ${alertCountLabel(t.notification_count)}
-          </span>
+          ${alertBadgeHtml(t.notification_count, false)}
         </div>
 
         <div class="tech-card-actions">
@@ -946,8 +1005,8 @@
       return;
     }
 
-    wrap.innerHTML = `
-      <table class="responsive-table">
+    const desktopTableHtml = `
+      <table class="admin-users-desktop-table">
         <thead>
           <tr>
             <th>Usuário</th>
@@ -961,12 +1020,12 @@
               const isSelf = state.currentUser && u.id === state.currentUser.id;
               return `
                 <tr>
-                  <td data-label="Usuário">
+                  <td>
                     <div style="font-weight:600;">${escapeHtml(u.name)} ${isSelf ? '<span class="seq-pill">Você</span>' : ''}</div>
-                    <div style="font-size:12px; color:var(--text-muted);">${escapeHtml(u.email)}</div>
+                    <div style="font-size:12.5px; color:var(--text-muted);">${escapeHtml(u.email)}</div>
                   </td>
-                  <td data-label="Perfil" style="white-space:nowrap;">${userRoleBadgeHtml(u.role)}</td>
-                  <td class="cell-actions">
+                  <td style="white-space:nowrap;">${userRoleBadgeHtml(u.role)}</td>
+                  <td>
                     <div class="table-actions">
                       <button class="btn btn-action-edit btn-sm" data-action="edit-user" data-user-id="${escapeHtml(u.id)}">${ICONS.edit}<span>Editar</span></button>
                       ${
@@ -983,9 +1042,142 @@
         </tbody>
       </table>
     `;
+
+    const mobileCardsHtml = `
+      <div class="admin-users-mobile-list">
+        ${state.adminUsers
+          .map((u) => {
+            const isSelf = state.currentUser && u.id === state.currentUser.id;
+            return `
+              <article class="admin-user-card">
+                <div class="admin-user-card-head">
+                  <div class="admin-user-card-id">
+                    <div class="avatar">${escapeHtml(getInitials(u.name))}</div>
+                    <div class="admin-user-card-name">
+                      <span>${escapeHtml(u.name)}</span>
+                      ${isSelf ? '<span class="seq-pill">Você</span>' : ''}
+                    </div>
+                  </div>
+                  ${userRoleBadgeHtml(u.role)}
+                </div>
+                <div class="admin-user-card-email">${escapeHtml(u.email)}</div>
+                <div class="admin-user-card-actions">
+                  <button class="btn btn-action-edit btn-sm" data-action="edit-user" data-user-id="${escapeHtml(u.id)}">${ICONS.edit}<span>Editar</span></button>
+                  ${
+                    !isSelf
+                      ? `<button class="btn btn-action-delete btn-sm" data-action="delete-user" data-user-id="${escapeHtml(u.id)}">${ICONS.trash}<span>Excluir</span></button>`
+                      : ''
+                  }
+                </div>
+              </article>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+
+    wrap.innerHTML = desktopTableHtml + mobileCardsHtml;
   }
 
-  // --- Reports ---
+  // --- Reports & Recent Reports History ---
+  const RECENT_REPORTS_KEY = 'alerta_recent_reports_v1';
+
+  function loadRecentReports() {
+    try {
+      const raw = localStorage.getItem(RECENT_REPORTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRecentReport(rep) {
+    try {
+      const entry = {
+        type: rep.type,
+        technicianId: rep.selectedTech ? String(rep.selectedTech.id) : '',
+        title:
+          rep.type === 'technician' && rep.selectedTech
+            ? `Individual — ${rep.selectedTech.name}`
+            : 'Relatório Geral',
+        periodLabel: rep.periodLabel,
+        dateFrom: rep.dateFrom || '',
+        dateTo: rep.dateTo || '',
+        count: rep.notifications.length,
+        generatedAt: rep.generatedAt,
+      };
+      const existing = loadRecentReports().filter(
+        (r) =>
+          !(
+            r.type === entry.type &&
+            r.technicianId === entry.technicianId &&
+            r.dateFrom === entry.dateFrom &&
+            r.dateTo === entry.dateTo
+          )
+      );
+      localStorage.setItem(RECENT_REPORTS_KEY, JSON.stringify([entry, ...existing].slice(0, 5)));
+      renderRecentReportsHub();
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function renderRecentReportsHub() {
+    const section = document.getElementById('recent-reports-section');
+    const listEl = document.getElementById('recent-reports-list');
+    if (!section || !listEl) return;
+    const recent = loadRecentReports();
+    if (!recent.length) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    listEl.innerHTML = recent
+      .map(
+        (r, idx) => `
+        <button type="button" class="recent-report-item" data-reopen-report="${idx}">
+          <div>
+            <div style="font-weight:700; font-size:13.5px;">${escapeHtml(r.title)}</div>
+            <div style="font-size:12.5px; color:var(--text-muted);">${escapeHtml(r.periodLabel)} · ${r.count} ${r.count === 1 ? 'alerta' : 'alertas'}</div>
+          </div>
+          <span class="seq-pill">Abrir →</span>
+        </button>
+      `
+      )
+      .join('');
+  }
+
+  function applyDatePreset(preset, target) {
+    const today = todayIso();
+    let fromIso = '';
+    let toIso = today;
+
+    if (preset === 'today') {
+      fromIso = today;
+    } else if (preset === '7d') {
+      fromIso = isoDaysAgo(7);
+    } else if (preset === 'month') {
+      fromIso = isoStartOfMonth();
+    } else if (preset === 'all') {
+      fromIso = '';
+      toIso = '';
+    }
+
+    if (target === 'filter') {
+      document.getElementById('filter-notif-from').value = fromIso ? formatDateBR(fromIso) : '';
+      document.getElementById('filter-notif-to').value = toIso ? formatDateBR(toIso) : '';
+      state.filters.notifFrom = fromIso;
+      state.filters.notifTo = toIso;
+      loadNotificationsData(true, true);
+    } else if (target === 'report') {
+      document.getElementById('report-date-from').value = fromIso ? formatDateBR(fromIso) : '';
+      document.getElementById('report-date-to').value = toIso ? formatDateBR(toIso) : '';
+      state.report.dateFrom = fromIso;
+      state.report.dateTo = toIso;
+    }
+  }
+
   function setReportType(type) {
     state.report.type = type === 'technician' ? 'technician' : 'general';
     document.querySelectorAll('.report-type-btn').forEach((btn) => {
@@ -1073,6 +1265,9 @@
       };
 
       renderGeneratedReport(state.report.lastGenerated);
+      saveRecentReport(state.report.lastGenerated);
+      const emptyHub = document.getElementById('report-empty-hub');
+      if (emptyHub) emptyHub.hidden = true;
     } catch (err) {
       outputPanel.hidden = true;
       showToast(err.message, true);
@@ -1148,7 +1343,7 @@
                     <tr>
                       <td data-label="Profissional"><strong>${escapeHtml(r.name)}</strong></td>
                       <td data-label="Cargo">${roleBadgeHtml(r.role)}</td>
-                      <td data-label="Alertas"><span class="alert-badge ${alertBadgeClass(r.count)}">${alertCountLabel(r.count)}</span></td>
+                      <td data-label="Alertas">${alertBadgeHtml(r.count, false)}</td>
                       <td data-label="Último Alerta" style="font-family:var(--font-mono); font-size:12.5px;">${r.lastDate ? formatDateBR(r.lastDate) : '—'}</td>
                     </tr>
                   `
@@ -1333,10 +1528,15 @@
     document.getElementById('page-title').textContent = meta.title;
     document.getElementById('page-subtitle').textContent = meta.subtitle;
 
-    // Show topbar "Nova Notificação" only on dashboard and notifications to avoid duplicate/irrelevant CTAs
+    // Show topbar "Nova Notificação" (desktop) and FAB (mobile) on dashboard and notifications
+    const showNewNotif = viewName === 'dashboard' || viewName === 'notifications';
     const topNewNotif = document.getElementById('btn-new-notification');
-    if (topNewNotif) {
-      topNewNotif.hidden = viewName !== 'dashboard' && viewName !== 'notifications';
+    if (topNewNotif) topNewNotif.hidden = !showNewNotif;
+    const fab = document.getElementById('mobile-fab');
+    if (fab) fab.hidden = !showNewNotif;
+
+    if (viewName === 'reports') {
+      renderRecentReportsHub();
     }
 
     if (viewName === 'admin') {
@@ -1349,6 +1549,118 @@
   function closeMobileSidebar() {
     document.getElementById('sidebar').classList.remove('open');
     document.getElementById('sidebar-backdrop').classList.remove('open');
+  }
+
+  function closeAllPopovers() {
+    closeCalendar();
+    const accPop = document.getElementById('mobile-account-popover');
+    if (accPop) accPop.hidden = true;
+    const legPop = document.getElementById('alert-legend-popover');
+    if (legPop) legPop.hidden = true;
+    const actPop = document.getElementById('action-menu-popover');
+    if (actPop) actPop.hidden = true;
+    state.activeMenuNotifId = null;
+  }
+
+  function positionPopoverNear(pop, anchorEl, preferredWidth = 220) {
+    pop.hidden = false;
+    const rect = anchorEl.getBoundingClientRect();
+    const w = pop.offsetWidth || preferredWidth;
+    const h = pop.offsetHeight || 160;
+    let left = rect.right - w;
+    let top = rect.bottom + 6;
+    if (left < 12) left = Math.min(rect.left, window.innerWidth - w - 12);
+    if (left < 12) left = 12;
+    if (top + h > window.innerHeight - 16) {
+      top = Math.max(12, rect.top - h - 6);
+    }
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
+
+  async function refreshAllWithFeedback() {
+    const btn = document.getElementById('btn-refresh-data');
+    if (btn) btn.classList.add('is-spinning');
+    try {
+      await loadAllData(false);
+      showToast('Dados atualizados.');
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      if (btn) btn.classList.remove('is-spinning');
+    }
+  }
+
+  function initPullToRefresh() {
+    let startY = 0;
+    let pulling = false;
+    let ready = false;
+    const indicator = document.getElementById('ptr-indicator');
+    const label = document.getElementById('ptr-label');
+    const spinner = document.getElementById('ptr-spinner');
+    const arrow = document.getElementById('ptr-arrow');
+
+    document.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!state.currentUser) return;
+        if (document.querySelector('.modal-overlay.open')) return;
+        if (window.scrollY > 2) return;
+        startY = e.touches[0].clientY;
+        pulling = true;
+        ready = false;
+      },
+      { passive: true }
+    );
+
+    document.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!pulling) return;
+        const delta = e.touches[0].clientY - startY;
+        if (delta < 20) {
+          indicator.hidden = true;
+          ready = false;
+          return;
+        }
+        indicator.hidden = false;
+        spinner.hidden = true;
+        arrow.hidden = false;
+        if (delta >= 72) {
+          ready = true;
+          label.textContent = 'Solte para atualizar';
+          arrow.style.transform = 'rotate(180deg)';
+        } else {
+          ready = false;
+          label.textContent = 'Puxe para atualizar';
+          arrow.style.transform = 'rotate(0deg)';
+        }
+      },
+      { passive: true }
+    );
+
+    document.addEventListener('touchend', async () => {
+      if (!pulling) return;
+      pulling = false;
+      if (!ready) {
+        indicator.hidden = true;
+        return;
+      }
+      ready = false;
+      arrow.hidden = true;
+      spinner.hidden = false;
+      label.textContent = 'Atualizando...';
+      try {
+        await loadAllData(false);
+        showToast('Dados atualizados.');
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        indicator.hidden = true;
+        spinner.hidden = true;
+        arrow.hidden = false;
+      }
+    });
   }
 
   // --- Modals & Drawers ---
@@ -1545,9 +1857,7 @@
         <div>
           <div style="font-size:12px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Alertas Acumulados</div>
           <div style="margin-top:4px;">
-            <span class="alert-badge ${alertBadgeClass(technician.notification_count)}" style="font-size:14px; padding:5px 12px;">
-              ${alertCountLabel(technician.notification_count)}
-            </span>
+            ${alertBadgeHtml(technician.notification_count, false)}
           </div>
         </div>
         <button class="btn btn-primary btn-sm" data-action="notify-tech" data-id="${technician.id}">
@@ -1934,9 +2244,101 @@
       if (accPop) accPop.hidden = true;
     }
 
+    if (!e.target.closest('#alert-legend-popover') && !e.target.closest('#btn-alert-legend-info')) {
+      const legPop = document.getElementById('alert-legend-popover');
+      if (legPop) legPop.hidden = true;
+    }
+
+    if (!e.target.closest('#action-menu-popover') && !e.target.closest('[data-action="open-notif-menu"]')) {
+      const actPop = document.getElementById('action-menu-popover');
+      if (actPop) actPop.hidden = true;
+      state.activeMenuNotifId = null;
+    }
+
+    const menuExec = e.target.closest('[data-menu-exec]');
+    if (menuExec) {
+      e.stopPropagation();
+      const targetId = state.activeMenuNotifId;
+      const mode = menuExec.dataset.menuExec;
+      const actPop = document.getElementById('action-menu-popover');
+      if (actPop) actPop.hidden = true;
+      state.activeMenuNotifId = null;
+      if (!targetId) return;
+
+      if (mode === 'copy') {
+        let notif = findNotificationById(targetId);
+        if (!notif) notif = (await api(`/api/notifications/${targetId}`)).notification;
+        if (notif) copyNotificationSummary(notif);
+      } else if (mode === 'edit') {
+        let notif = findNotificationById(targetId);
+        if (!notif) notif = (await api(`/api/notifications/${targetId}`)).notification;
+        if (notif) openNotificationModal({ notification: notif });
+      } else if (mode === 'delete') {
+        openConfirmModal(
+          'Excluir notificação',
+          'Tem certeza que deseja remover esta notificação? O contador de alertas será recalculado automaticamente.',
+          async () => {
+            await api(`/api/notifications/${targetId}`, { method: 'DELETE' });
+            showToast('Notificação removida e contador atualizado.');
+            await loadAllData();
+          }
+        );
+      }
+      return;
+    }
+
+    const presetBtn = e.target.closest('[data-date-preset]');
+    if (presetBtn) {
+      applyDatePreset(presetBtn.dataset.datePreset, presetBtn.dataset.presetTarget);
+      return;
+    }
+
+    const quickRepBtn = e.target.closest('[data-quick-report]');
+    if (quickRepBtn) {
+      setReportType('general');
+      applyDatePreset(quickRepBtn.dataset.quickReport, 'report');
+      generateReport();
+      return;
+    }
+
+    const reopenBtn = e.target.closest('[data-reopen-report]');
+    if (reopenBtn) {
+      const list = loadRecentReports();
+      const item = list[Number(reopenBtn.dataset.reopenReport)];
+      if (item) {
+        setReportType(item.type);
+        if (item.type === 'technician' && item.technicianId) {
+          document.getElementById('report-tech-select').value = item.technicianId;
+        }
+        document.getElementById('report-date-from').value = item.dateFrom ? formatDateBR(item.dateFrom) : '';
+        document.getElementById('report-date-to').value = item.dateTo ? formatDateBR(item.dateTo) : '';
+        generateReport();
+      }
+      return;
+    }
+
     const closeTarget = e.target.closest('[data-close-modal]');
     if (closeTarget) {
       closeModal(closeTarget.dataset.closeModal);
+      return;
+    }
+
+    const kpiTarget = e.target.closest('[data-kpi-go]');
+    if (kpiTarget) {
+      const dest = kpiTarget.dataset.kpiGo;
+      if (dest === 'notifications') {
+        clearNotificationFilters();
+        switchView('notifications');
+      } else if (dest === 'technicians' || dest === 'alerted-technicians') {
+        switchView('technicians');
+      } else if (dest === 'top-technician') {
+        const top = state.summary && state.summary.top_technician;
+        if (top && top.id) {
+          openTechnicianDrawer(top.id);
+        } else {
+          switchView('notifications');
+        }
+      }
       return;
     }
 
@@ -1952,6 +2354,29 @@
     const action = actionEl.dataset.action;
     const id = Number(actionEl.dataset.id);
     const userId = actionEl.dataset.userId;
+
+    if (action === 'open-notif-menu') {
+      e.stopPropagation();
+      const pop = document.getElementById('action-menu-popover');
+      if (!pop.hidden && state.activeMenuNotifId === id) {
+        pop.hidden = true;
+        state.activeMenuNotifId = null;
+      } else {
+        state.activeMenuNotifId = id;
+        positionPopoverNear(pop, actionEl, 196);
+      }
+      return;
+    }
+
+    if (action === 'toggle-desc') {
+      const card = actionEl.closest('article');
+      const descEl = card ? card.querySelector('.notif-card-desc') : null;
+      if (descEl) {
+        const expanded = descEl.classList.toggle('is-expanded');
+        actionEl.textContent = expanded ? 'Ver menos' : 'Ver mais';
+      }
+      return;
+    }
 
     if (action === 'new-tech') {
       openTechnicianModal();
@@ -2158,10 +2583,17 @@
       btn.addEventListener('click', () => switchView(btn.dataset.view));
     });
 
-    document.getElementById('mobile-menu-btn').addEventListener('click', () => {
-      document.getElementById('sidebar').classList.add('open');
-      document.getElementById('sidebar-backdrop').classList.add('open');
+    document.getElementById('btn-refresh-data').addEventListener('click', refreshAllWithFeedback);
+    document.getElementById('btn-alert-legend-info').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const pop = document.getElementById('alert-legend-popover');
+      if (!pop.hidden) {
+        pop.hidden = true;
+      } else {
+        positionPopoverNear(pop, e.currentTarget, 274);
+      }
     });
+    document.getElementById('mobile-fab').addEventListener('click', () => openNotificationModal());
     document.getElementById('sidebar-backdrop').addEventListener('click', closeMobileSidebar);
 
     document.getElementById('btn-new-notification').addEventListener('click', () => openNotificationModal());
@@ -2238,9 +2670,13 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        const pop = document.getElementById('br-calendar-popover');
-        if (!pop.hidden) {
-          closeCalendar();
+        const anyPopOpen =
+          !document.getElementById('br-calendar-popover').hidden ||
+          !document.getElementById('mobile-account-popover').hidden ||
+          !document.getElementById('alert-legend-popover').hidden ||
+          !document.getElementById('action-menu-popover').hidden;
+        if (anyPopOpen) {
+          closeAllPopovers();
           return;
         }
         document.querySelectorAll('.modal-overlay.open').forEach((el) => closeModal(el.id));
@@ -2248,10 +2684,11 @@
       }
     });
 
-    window.addEventListener('resize', closeCalendar);
+    window.addEventListener('resize', closeAllPopovers);
 
     initTheme();
     initPWA();
+    initPullToRefresh();
     bootstrapAuth();
   }
 

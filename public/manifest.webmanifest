@@ -6,7 +6,7 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "any",
+  "orientation": "portrait",
   "background_color": "#070d19",
   "theme_color": "#0b1426",
   "categories": ["business", "productivity", "utilities"],

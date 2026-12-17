@@ -12,9 +12,6 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <title>AlertaTécnico — Painel de Notificações de Campo</title>
   <script>
     (function () {
@@ -232,43 +229,45 @@
 
     <!-- Main workspace -->
     <div class="main-area">
+      <!-- Pull-to-refresh visual pill -->
+      <div class="ptr-indicator" id="ptr-indicator" aria-live="polite" hidden>
+        <span class="spinner" id="ptr-spinner" hidden></span>
+        <svg id="ptr-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <polyline points="19 12 12 19 5 12"></polyline>
+        </svg>
+        <span id="ptr-label">Puxe para atualizar</span>
+      </div>
+
       <header class="topbar">
         <div class="topbar-left">
-          <button class="icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-label="Abrir menu">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
-            </svg>
-          </button>
-          <div>
+          <div class="topbar-titles">
             <h1 class="page-title" id="page-title">Painel Geral</h1>
             <p class="page-subtitle" id="page-subtitle">Acompanhamento de notificações e contador de alertas por técnico</p>
           </div>
         </div>
 
         <div class="topbar-actions">
-          <button type="button" class="icon-btn mobile-only-install" id="btn-install-topbar" data-install-pwa title="Instalar aplicativo no dispositivo" aria-label="Instalar aplicativo" hidden>
+          <button type="button" class="icon-btn" id="btn-refresh-data" aria-label="Atualizar dados" title="Atualizar dados">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
             </svg>
           </button>
-          <button type="button" class="theme-toggle-btn" data-toggle-theme aria-label="Alternar tema claro ou escuro" title="Alternar tema">
+          <button type="button" class="theme-toggle-btn desktop-only-theme" data-toggle-theme aria-label="Alternar tema claro ou escuro" title="Alternar tema">
             <span class="theme-icon" aria-hidden="true"></span>
             <span class="theme-label">Claro</span>
           </button>
-          <button type="button" class="mobile-account-btn" id="btn-mobile-account" aria-label="Conta e sair" title="Minha conta">
+          <button type="button" class="mobile-account-btn" id="btn-mobile-account" aria-label="Menu da conta" title="Conta, tema e sair">
             <span id="mobile-account-initials">U</span>
           </button>
-          <button class="btn btn-primary" id="btn-new-notification">
+          <button class="btn btn-primary desktop-only-new-notif" id="btn-new-notification">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="5" x2="12" y2="19"></line>
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
-            <span class="label-desktop">Nova Notificação</span>
-            <span class="label-mobile">Novo</span>
+            <span>Nova Notificação</span>
           </button>
         </div>
       </header>
@@ -277,37 +276,60 @@
         <!-- VIEW: DASHBOARD -->
         <section class="view active" id="view-dashboard">
           <div class="kpi-grid">
-            <article class="kpi-card">
-              <div class="kpi-label">Total de Notificações</div>
+            <button type="button" class="kpi-card kpi-card-clickable" data-kpi-go="notifications">
+              <div class="kpi-head">
+                <div class="kpi-label">Total de Notificações</div>
+                <span class="kpi-chevron" aria-hidden="true">›</span>
+              </div>
               <div class="kpi-value" id="kpi-total-notifications">0</div>
               <div class="kpi-meta" id="kpi-last-7-days">0 nos últimos 7 dias</div>
-            </article>
+            </button>
 
-            <article class="kpi-card">
-              <div class="kpi-label">Técnicos Cadastrados</div>
+            <button type="button" class="kpi-card kpi-card-clickable" data-kpi-go="technicians">
+              <div class="kpi-head">
+                <div class="kpi-label">Técnicos Cadastrados</div>
+                <span class="kpi-chevron" aria-hidden="true">›</span>
+              </div>
               <div class="kpi-value" id="kpi-total-technicians">0</div>
               <div class="kpi-meta" id="kpi-active-technicians">0 ativos</div>
-            </article>
+            </button>
 
-            <article class="kpi-card">
-              <div class="kpi-label">Técnicos Alertados</div>
+            <button type="button" class="kpi-card kpi-card-clickable" data-kpi-go="alerted-technicians">
+              <div class="kpi-head">
+                <div class="kpi-label">Técnicos Alertados</div>
+                <span class="kpi-chevron" aria-hidden="true">›</span>
+              </div>
               <div class="kpi-value" id="kpi-techs-with-alerts">0</div>
               <div class="kpi-meta">com ao menos 1 notificação</div>
-            </article>
+            </button>
 
-            <article class="kpi-card kpi-card-highlight">
-              <div class="kpi-label">Maior Acúmulo de Alertas</div>
+            <button type="button" class="kpi-card kpi-card-highlight kpi-card-clickable" data-kpi-go="top-technician">
+              <div class="kpi-head">
+                <div class="kpi-label">Maior Acúmulo de Alertas</div>
+                <span class="kpi-chevron" aria-hidden="true">›</span>
+              </div>
               <div class="kpi-value kpi-value-sm" id="kpi-top-tech-name">—</div>
               <div class="kpi-meta" id="kpi-top-tech-count">Nenhum alerta registrado</div>
-            </article>
+            </button>
           </div>
 
           <div class="dashboard-grid">
             <section class="panel">
               <div class="panel-header">
-                <div>
-                  <h2 class="panel-title">Contador de Alertas por Técnico</h2>
-                  <p class="panel-desc">Clique em um técnico para ver todas as notificações dele ou envie um novo alerta.</p>
+                <div class="panel-title-row">
+                  <div>
+                    <div class="panel-title-with-info">
+                      <h2 class="panel-title">Alertas por Técnico</h2>
+                      <button type="button" class="info-icon-btn" id="btn-alert-legend-info" aria-label="Ver legenda dos níveis de alerta" title="Legenda dos níveis de alerta">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                          <circle cx="12" cy="12" r="10"></circle>
+                          <line x1="12" y1="16" x2="12" y2="12"></line>
+                          <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                        </svg>
+                      </button>
+                    </div>
+                    <p class="panel-desc">Toque no técnico para ver o histórico ou no sino para alertar.</p>
+                  </div>
                 </div>
                 <button class="link-btn" data-go="technicians">Ver técnicos →</button>
               </div>
@@ -349,6 +371,11 @@
               </div>
 
               <div class="notif-collapsible-filters" id="notif-collapsible-filters">
+                <div class="date-preset-chips" aria-label="Atalhos de período">
+                  <button type="button" class="chip-btn" data-date-preset="today" data-preset-target="filter">Hoje</button>
+                  <button type="button" class="chip-btn" data-date-preset="7d" data-preset-target="filter">7 dias</button>
+                  <button type="button" class="chip-btn" data-date-preset="month" data-preset-target="filter">Este mês</button>
+                </div>
                 <div class="toolbar-filters">
                   <select id="filter-notif-tech" aria-label="Filtrar por técnico">
                     <option value="">Todos os técnicos</option>
@@ -501,6 +528,15 @@
                   </div>
                 </div>
 
+                <div class="form-group report-presets-group">
+                  <span class="field-mini-label">Atalhos de período</span>
+                  <div class="date-preset-chips">
+                    <button type="button" class="chip-btn" data-date-preset="today" data-preset-target="report">Hoje</button>
+                    <button type="button" class="chip-btn" data-date-preset="7d" data-preset-target="report">Últimos 7 dias</button>
+                    <button type="button" class="chip-btn" data-date-preset="month" data-preset-target="report">Este mês</button>
+                  </div>
+                </div>
+
                 <div class="report-action-btns">
                   <button type="button" class="btn btn-primary" id="btn-generate-report">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -519,6 +555,36 @@
                     <span>Limpar datas</span>
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Report Empty Hub (Quick presets + recent generated reports) -->
+          <div class="panel report-empty-hub" id="report-empty-hub">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Atalhos Rápidos</h2>
+                <p class="panel-desc">Gere um relatório pronto com um toque ou reabra um relatório recente.</p>
+              </div>
+            </div>
+            <div class="report-hub-body">
+              <div class="report-quick-cards">
+                <button type="button" class="quick-report-card" data-quick-report="7d">
+                  <strong>Últimos 7 dias</strong>
+                  <span>Relatório geral da semana atual</span>
+                </button>
+                <button type="button" class="quick-report-card" data-quick-report="month">
+                  <strong>Este mês</strong>
+                  <span>Todas as notificações do mês vigente</span>
+                </button>
+                <button type="button" class="quick-report-card" data-quick-report="all">
+                  <strong>Histórico completo</strong>
+                  <span>Consolidado geral de todos os alertas</span>
+                </button>
+              </div>
+              <div id="recent-reports-section" hidden>
+                <h3 class="report-hub-subtitle">Últimos relatórios gerados</h3>
+                <div class="recent-reports-list" id="recent-reports-list"></div>
               </div>
             </div>
           </div>
@@ -642,6 +708,14 @@
         </section>
       </main>
     </div>
+
+    <!-- Floating Action Button (Mobile Primary CTA: Nova Notificação) -->
+    <button type="button" class="mobile-fab" id="mobile-fab" aria-label="Nova Notificação" title="Nova Notificação">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </button>
 
     <!-- Mobile Bottom Navigation (Android/iOS PWA) -->
     <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="Navegação mobile">
@@ -893,7 +967,7 @@
     </div>
   </div>
 
-  <!-- Mobile Quick Account Popover -->
+  <!-- Mobile Quick Account Popover (Profile, Theme, Install App, Logout) -->
   <div class="account-popover" id="mobile-account-popover" role="dialog" aria-label="Conta conectada" hidden>
     <div class="account-popover-head">
       <div class="account-popover-name" id="popover-user-name">—</div>
@@ -902,13 +976,72 @@
         <span class="user-role-pill" id="popover-user-role">Usuário</span>
       </div>
     </div>
-    <button type="button" class="btn btn-action-delete btn-sm btn-block" id="btn-popover-logout">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-        <polyline points="16 17 21 12 16 7"></polyline>
-        <line x1="21" y1="12" x2="9" y2="12"></line>
+    <div class="account-popover-actions">
+      <button type="button" class="btn btn-secondary btn-block account-pop-btn" data-toggle-theme>
+        <span class="theme-icon" aria-hidden="true"></span>
+        <span class="theme-label-full">Alternar tema</span>
+      </button>
+      <button type="button" class="btn btn-action-notify btn-block account-pop-btn" id="btn-popover-install" data-install-pwa hidden>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span>Instalar Aplicativo</span>
+      </button>
+      <button type="button" class="btn btn-action-delete btn-block account-pop-btn" id="btn-popover-logout">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+          <polyline points="16 17 21 12 16 7"></polyline>
+          <line x1="21" y1="12" x2="9" y2="12"></line>
+        </svg>
+        <span>Sair da conta</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Alert Severity Legend Popover (triggered by 'i' icon in Dashboard) -->
+  <div class="legend-popover" id="alert-legend-popover" role="dialog" aria-label="Legenda dos níveis de alerta" hidden>
+    <div class="legend-popover-title">Níveis de gravidade</div>
+    <div class="legend-popover-item">
+      <span class="alert-badge alert-badge-ok">✓ 0</span>
+      <span>Regular — nenhum alerta registrado</span>
+    </div>
+    <div class="legend-popover-item">
+      <span class="alert-badge alert-badge-warn">! 1–2</span>
+      <span>Atenção — acompanhar recorrência</span>
+    </div>
+    <div class="legend-popover-item">
+      <span class="alert-badge alert-badge-danger">⚠ 3+</span>
+      <span>Crítico — barra lateral destacada</span>
+    </div>
+  </div>
+
+  <!-- Reusable ⋯ Action Menu Popover for Notification Cards -->
+  <div class="action-menu-popover" id="action-menu-popover" role="menu" hidden>
+    <button type="button" class="action-menu-item" data-menu-exec="copy" role="menuitem">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
       </svg>
-      <span>Sair da conta</span>
+      <span>Copiar aviso</span>
+    </button>
+    <button type="button" class="action-menu-item" data-menu-exec="edit" role="menuitem">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+      </svg>
+      <span>Editar notificação</span>
+    </button>
+    <div class="action-menu-divider" role="separator"></div>
+    <button type="button" class="action-menu-item is-danger" data-menu-exec="delete" role="menuitem">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="3 6 5 6 21 6"></polyline>
+        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+        <path d="M10 11v6"></path>
+        <path d="M14 11v6"></path>
+      </svg>
+      <span>Excluir notificação</span>
     </button>
   </div>
 

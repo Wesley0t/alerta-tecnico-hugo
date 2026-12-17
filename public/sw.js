@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alerta-tecnico-shell-v7';
+const CACHE_NAME = 'alerta-tecnico-shell-v10';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -7,6 +7,10 @@ const SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/fonts/plus-jakarta-sans-latin.woff2',
+  '/fonts/plus-jakarta-sans-latin-ext.woff2',
+  '/fonts/jetbrains-mono-latin.woff2',
+  '/fonts/jetbrains-mono-latin-ext.woff2',
 ];
 
 self.addEventListener('install', (event) => {
@@ -30,7 +34,6 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never cache API calls or cross-origin requests; always fetch live data
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     if (url.pathname.startsWith('/api/')) {
       event.respondWith(
@@ -46,7 +49,25 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for app shell so updates arrive immediately while keeping offline shell support
+  // Cache-first for immutable local fonts and icons
+  if (url.pathname.startsWith('/fonts/') || url.pathname.startsWith('/icons/')) {
+    event.respondWith(
+      caches.match(request).then(
+        (cached) =>
+          cached ||
+          fetch(request).then((response) => {
+            if (response && response.ok) {
+              const clone = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            }
+            return response;
+          })
+      )
+    );
+    return;
+  }
+
+  // Network-first for HTML/CSS/JS so updates arrive immediately while keeping offline shell support
   event.respondWith(
     fetch(request)
       .then((response) => {
