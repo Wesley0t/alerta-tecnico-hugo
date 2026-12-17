@@ -46,11 +46,11 @@
       subtitle: 'Acompanhamento de notificações e contador de alertas por técnico',
     },
     notifications: {
-      title: 'Histórico de Notificações',
+      title: 'Notificações',
       subtitle: 'Consulte, filtre, edite ou exporte os alertas registrados por ordem de serviço',
     },
     technicians: {
-      title: 'Técnicos e Auxiliares',
+      title: 'Técnicos',
       subtitle: 'Acompanhe a equipe de campo e o total acumulado de alertas de cada profissional',
     },
     reports: {
