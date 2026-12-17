@@ -403,6 +403,18 @@
     rolePill.textContent = admin ? 'Administrador' : 'Usuário Normal';
     rolePill.classList.toggle('is-admin', admin);
 
+    const initialsEl = document.getElementById('mobile-account-initials');
+    if (initialsEl) initialsEl.textContent = user ? getInitials(user.name) : 'U';
+    const popName = document.getElementById('popover-user-name');
+    if (popName) popName.textContent = user ? user.name : '—';
+    const popEmail = document.getElementById('popover-user-email');
+    if (popEmail) popEmail.textContent = user ? user.email : '—';
+    const popRole = document.getElementById('popover-user-role');
+    if (popRole) {
+      popRole.textContent = admin ? 'Administrador' : 'Usuário Normal';
+      popRole.classList.toggle('is-admin', admin);
+    }
+
     if (!admin && state.view === 'admin') {
       switchView('dashboard');
     }
@@ -555,7 +567,19 @@
     }
   }
 
+  function updateMobileFilterBadge() {
+    const count =
+      (state.filters.notifTechId ? 1 : 0) +
+      (state.filters.notifFrom ? 1 : 0) +
+      (state.filters.notifTo ? 1 : 0);
+    const pill = document.getElementById('mobile-filter-count');
+    if (!pill) return;
+    pill.textContent = String(count);
+    pill.hidden = count === 0;
+  }
+
   async function loadNotificationsData(shouldRender = true, showLoader = true) {
+    updateMobileFilterBadge();
     if (shouldRender && showLoader) {
       renderLoadingBox(document.getElementById('notifications-table-wrap'), 'Buscando notificações...');
     }
@@ -1905,6 +1929,11 @@
       closeCalendar();
     }
 
+    if (!e.target.closest('#mobile-account-popover') && !e.target.closest('#btn-mobile-account')) {
+      const accPop = document.getElementById('mobile-account-popover');
+      if (accPop) accPop.hidden = true;
+    }
+
     const closeTarget = e.target.closest('[data-close-modal]');
     if (closeTarget) {
       closeModal(closeTarget.dataset.closeModal);
@@ -2101,6 +2130,21 @@
     document.getElementById('form-setup-admin').addEventListener('submit', handleSetupSubmit);
     document.getElementById('form-login').addEventListener('submit', handleLoginSubmit);
     document.getElementById('btn-logout').addEventListener('click', handleLogout);
+    document.getElementById('btn-popover-logout').addEventListener('click', () => {
+      document.getElementById('mobile-account-popover').hidden = true;
+      handleLogout();
+    });
+    document.getElementById('btn-mobile-account').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const pop = document.getElementById('mobile-account-popover');
+      pop.hidden = !pop.hidden;
+    });
+    document.getElementById('btn-toggle-mobile-filters').addEventListener('click', () => {
+      const toolbar = document.getElementById('notif-toolbar');
+      const btn = document.getElementById('btn-toggle-mobile-filters');
+      const isOpen = toolbar.classList.toggle('filters-open');
+      btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    });
     document.getElementById('btn-toggle-login-pass').addEventListener('click', () => {
       const input = document.getElementById('login-password');
       const btn = document.getElementById('btn-toggle-login-pass');
