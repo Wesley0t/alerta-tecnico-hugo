@@ -704,11 +704,12 @@
               <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                 <span class="recent-tech" data-action="open-history" data-id="${n.technician_id}">${escapeHtml(n.technician_name)}</span>
                 ${roleBadgeHtml(n.technician_role)}
-                <span class="seq-pill">${n.alert_sequence}º alerta</span>
               </div>
-              <span class="recent-date" title="Data do ocorrido / Data da notificação">
-                Ocorr.: ${formatDateBR(n.incident_date || n.notification_date)} • Notif.: ${formatDateBR(n.notification_date)}
-              </span>
+              <span class="seq-pill">${n.alert_sequence}º alerta</span>
+            </div>
+            <div class="recent-dates-strip">
+              <span><strong>Ocorrido</strong><code>${formatDateBR(n.incident_date || n.notification_date)}</code></span>
+              <span><strong>Notificação</strong><code>${formatDateBR(n.notification_date)}</code></span>
             </div>
             <p class="recent-desc">${escapeHtml(n.description)}</p>
             <div class="recent-bottom">
@@ -1548,9 +1549,10 @@
                 <span class="seq-pill">${n.alert_sequence}º alerta</span>
                 <span class="os-pill">OS: ${escapeHtml(n.service_order_id)}</span>
               </div>
-              <span class="recent-date">
-                Ocorr.: ${formatDateBR(n.incident_date || n.notification_date)} • Notif.: ${formatDateBR(n.notification_date)}
-              </span>
+            </div>
+            <div class="recent-dates-strip">
+              <span><strong>Ocorrido</strong><code>${formatDateBR(n.incident_date || n.notification_date)}</code></span>
+              <span><strong>Notificação</strong><code>${formatDateBR(n.notification_date)}</code></span>
             </div>
             <p class="timeline-desc">${escapeHtml(n.description)}</p>
             <div class="timeline-actions">
