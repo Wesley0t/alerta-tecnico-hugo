@@ -51,6 +51,9 @@ function createDatabase(dbPath) {
       incident_date TEXT NOT NULL,
       notification_date TEXT NOT NULL,
       description TEXT NOT NULL,
+      created_by_id TEXT,
+      created_by_name TEXT,
+      created_by_email TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (technician_id) REFERENCES technicians(id) ON DELETE CASCADE
@@ -90,6 +93,11 @@ function createDatabase(dbPath) {
   if (!notifCols.some((c) => c.name === 'incident_date')) {
     db.exec('ALTER TABLE notifications ADD COLUMN incident_date TEXT;');
     db.exec('UPDATE notifications SET incident_date = notification_date WHERE incident_date IS NULL;');
+  }
+  if (!notifCols.some((c) => c.name === 'created_by_id')) {
+    db.exec('ALTER TABLE notifications ADD COLUMN created_by_id TEXT;');
+    db.exec('ALTER TABLE notifications ADD COLUMN created_by_name TEXT;');
+    db.exec('ALTER TABLE notifications ADD COLUMN created_by_email TEXT;');
   }
 
   // --- Auth & Users (SQLite local implementation) ---
@@ -363,6 +371,9 @@ function createDatabase(dbPath) {
         COALESCE(n.incident_date, n.notification_date) AS incident_date,
         n.notification_date,
         n.description,
+        n.created_by_id,
+        n.created_by_name,
+        n.created_by_email,
         n.created_at,
         n.updated_at,
         (
@@ -406,6 +417,9 @@ function createDatabase(dbPath) {
         COALESCE(n.incident_date, n.notification_date) AS incident_date,
         n.notification_date,
         n.description,
+        n.created_by_id,
+        n.created_by_name,
+        n.created_by_email,
         n.created_at,
         n.updated_at,
         (
@@ -444,6 +458,9 @@ function createDatabase(dbPath) {
     incident_date,
     notification_date,
     description,
+    created_by_id = null,
+    created_by_name = null,
+    created_by_email = null,
   }) {
     const tech = getTechnicianById(Number(technician_id));
     if (!tech) return { error: 'NOT_FOUND_TECH' };
@@ -452,15 +469,21 @@ function createDatabase(dbPath) {
     const safeIncidentDate = String(incident_date || safeNotificationDate).trim();
 
     const stmt = db.prepare(`
-      INSERT INTO notifications (technician_id, service_order_id, incident_date, notification_date, description)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO notifications (
+        technician_id, service_order_id, incident_date, notification_date, description,
+        created_by_id, created_by_name, created_by_email
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const result = stmt.run(
       Number(technician_id),
       String(service_order_id).trim(),
       safeIncidentDate,
       safeNotificationDate,
-      String(description).trim()
+      String(description).trim(),
+      created_by_id ? String(created_by_id) : null,
+      created_by_name ? String(created_by_name).trim() : null,
+      created_by_email ? String(created_by_email).trim() : null
     );
     return { data: getNotificationById(Number(result.lastInsertRowid)) };
   }

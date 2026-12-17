@@ -114,6 +114,8 @@ test('SQLite store: auth, RBAC (only admin creates technicians), incident_date, 
   assert.equal(n1.incident_date, '2026-12-14');
   assert.equal(n1.notification_date, '2026-12-16');
   assert.equal(n1.alert_sequence, 1);
+  assert.equal(n1.created_by_name, 'Operador Normal');
+  assert.equal(n1.created_by_email, 'operador@isp.com.br');
 
   // 7. CSV export includes Data do Ocorrido and Data da Notificação in DD/MM/YYYY
   const csvRes = await fetch(`${baseUrl}/api/notifications/export`, {
@@ -286,6 +288,8 @@ test('Supabase store: Auth Admin/Login + incident_date + sb_secret_ header compl
   const { notification } = await notifRes.json();
   assert.equal(notification.incident_date, '2026-12-13');
   assert.equal(notification.notification_date, '2026-12-16');
+  assert.equal(notification.created_by_name, 'Admin Supa');
+  assert.equal(notification.created_by_email, 'admin@supa.test');
 
   // Verify stateless cold-start session continuity (simulates a second Vercel serverless instance)
   const { server: coldServer, baseUrl: coldBaseUrl } = await startTestServer({

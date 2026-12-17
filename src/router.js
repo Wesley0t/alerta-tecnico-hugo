@@ -385,6 +385,7 @@ function createApiHandler(store) {
           'Total Alertas',
           'ID Ordem de Serviço',
           'Descrição do Ocorrido',
+          'Criado por',
         ].join(';');
 
         const rows = notifications.map((n) =>
@@ -398,6 +399,7 @@ function createApiHandler(store) {
             n.technician_total_alerts,
             n.service_order_id,
             n.description,
+            n.created_by_name || n.created_by_email || '',
           ]
             .map(csvEscape)
             .join(';')
@@ -451,6 +453,9 @@ function createApiHandler(store) {
           incident_date: incidentDate,
           notification_date: notificationDate,
           description,
+          created_by_id: currentUser.id,
+          created_by_name: currentUser.name,
+          created_by_email: currentUser.email,
         });
 
         if (result.error === 'NOT_FOUND_TECH') {

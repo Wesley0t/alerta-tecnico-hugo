@@ -950,6 +950,20 @@
     </div>
   </div>
 
+  <!-- MODAL: Notification Details (Visualizar informações) -->
+  <div class="modal-overlay" id="modal-notification-details" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="detail-modal-title">Detalhes da Notificação</h2>
+          <p class="modal-subtitle" id="detail-modal-subtitle">Informações completas do alerta registrado</p>
+        </div>
+        <button class="icon-btn" data-close-modal="modal-notification-details" aria-label="Fechar">✕</button>
+      </div>
+      <div class="modal-body" id="detail-modal-body"></div>
+    </div>
+  </div>
+
   <!-- MODAL: Confirm Delete -->
   <div class="modal-overlay" id="modal-confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="modal modal-sm">
@@ -1019,6 +1033,13 @@
 
   <!-- Reusable ⋯ Action Menu Popover for Notification Cards -->
   <div class="action-menu-popover" id="action-menu-popover" role="menu" hidden>
+    <button type="button" class="action-menu-item" data-menu-exec="view" role="menuitem">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+        <circle cx="12" cy="12" r="3"></circle>
+      </svg>
+      <span>Visualizar informações</span>
+    </button>
     <button type="button" class="action-menu-item" data-menu-exec="copy" role="menuitem">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>

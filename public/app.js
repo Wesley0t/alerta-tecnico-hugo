@@ -86,6 +86,8 @@
       '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>',
     dots:
       '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>',
+    eye:
+      '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
   };
 
   function applyTheme(theme) {
@@ -896,6 +898,7 @@
               <td class="desc-cell">${escapeHtml(n.description)}</td>
               <td>
                 <div class="table-actions">
+                  <button class="btn btn-secondary btn-sm" data-action="view-notif" data-id="${n.id}" title="Visualizar informações completas">${ICONS.eye}<span>Ver</span></button>
                   <button class="btn btn-action-copy btn-sm" data-action="copy-notif" data-id="${n.id}" title="Copiar texto para enviar ao técnico">${ICONS.copy}<span>Copiar</span></button>
                   <button class="btn btn-action-edit btn-sm" data-action="edit-notif" data-id="${n.id}" title="Editar notificação">${ICONS.edit}<span>Editar</span></button>
                   <button class="btn btn-action-delete btn-sm" data-action="delete-notif" data-id="${n.id}" title="Excluir notificação">${ICONS.trash}<span>Excluir</span></button>
@@ -1905,6 +1908,83 @@
     }
   }
 
+  function formatTimestampBR(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return String(ts);
+    return formatDateTimeBR(d);
+  }
+
+  function openNotificationDetailsModal(notif) {
+    if (!notif) return;
+    document.getElementById('detail-modal-title').textContent = `Notificação · OS ${notif.service_order_id}`;
+    document.getElementById('detail-modal-subtitle').textContent = `${notif.alert_sequence}º alerta registrado para ${notif.technician_name}`;
+
+    const creatorName = notif.created_by_name || '';
+    const creatorEmail = notif.created_by_email || '';
+    const creatorHtml =
+      creatorName || creatorEmail
+        ? `
+          <div class="detail-value">${escapeHtml(creatorName || creatorEmail)}</div>
+          ${creatorName && creatorEmail ? `<div class="detail-sub">${escapeHtml(creatorEmail)}</div>` : ''}
+        `
+        : '<div class="detail-sub">Registro anterior (sem usuário vinculado)</div>';
+
+    document.getElementById('detail-modal-body').innerHTML = `
+      <div class="detail-grid">
+        <div class="detail-item detail-item-full">
+          <span class="detail-label">Profissional</span>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:2px;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="detail-value">${escapeHtml(notif.technician_name)}</span>
+              ${roleBadgeHtml(notif.technician_role)}
+            </div>
+            ${alertBadgeHtml(notif.technician_total_alerts, false)}
+          </div>
+        </div>
+
+        <div class="detail-item">
+          <span class="detail-label">Ordem de Serviço</span>
+          <div style="margin-top:2px;"><span class="os-pill">OS ${escapeHtml(notif.service_order_id)}</span></div>
+        </div>
+
+        <div class="detail-item">
+          <span class="detail-label">Sequência</span>
+          <div style="margin-top:2px;"><span class="seq-pill">${notif.alert_sequence}º alerta</span></div>
+        </div>
+
+        <div class="detail-item">
+          <span class="detail-label">Data do Ocorrido</span>
+          <div class="detail-value" style="font-family:var(--font-mono); font-size:13.5px;">${formatDateBR(notif.incident_date || notif.notification_date)}</div>
+        </div>
+
+        <div class="detail-item">
+          <span class="detail-label">Data da Notificação</span>
+          <div class="detail-value" style="font-family:var(--font-mono); font-size:13.5px;">${formatDateBR(notif.notification_date)}</div>
+        </div>
+
+        <div class="detail-item detail-item-full">
+          <span class="detail-label">Criado por</span>
+          ${creatorHtml}
+          <div class="detail-sub" style="margin-top:2px;">Registrado em ${escapeHtml(formatTimestampBR(notif.created_at))}</div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <span class="detail-label">Descrição do Ocorrido</span>
+        <div class="detail-desc-box">${escapeHtml(notif.description)}</div>
+      </div>
+
+      <div class="detail-footer-actions">
+        <button type="button" class="btn btn-action-copy btn-sm" data-action="copy-notif" data-id="${notif.id}">${ICONS.copy}<span>Copiar aviso</span></button>
+        <button type="button" class="btn btn-action-edit btn-sm" data-action="edit-from-details" data-id="${notif.id}">${ICONS.edit}<span>Editar</span></button>
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-notification-details">Fechar</button>
+      </div>
+    `;
+
+    openModal('modal-notification-details');
+  }
+
   function openConfirmModal(title, message, onConfirm) {
     document.getElementById('confirm-title').textContent = title;
     document.getElementById('confirm-message').textContent = message;
@@ -2265,7 +2345,11 @@
       state.activeMenuNotifId = null;
       if (!targetId) return;
 
-      if (mode === 'copy') {
+      if (mode === 'view') {
+        let notif = findNotificationById(targetId);
+        if (!notif) notif = (await api(`/api/notifications/${targetId}`)).notification;
+        if (notif) openNotificationDetailsModal(notif);
+      } else if (mode === 'copy') {
         let notif = findNotificationById(targetId);
         if (!notif) notif = (await api(`/api/notifications/${targetId}`)).notification;
         if (notif) copyNotificationSummary(notif);
@@ -2423,6 +2507,27 @@
           await loadAllData();
         }
       );
+      return;
+    }
+
+    if (action === 'view-notif') {
+      let notif = findNotificationById(id);
+      if (!notif) {
+        const res = await api(`/api/notifications/${id}`);
+        notif = res.notification;
+      }
+      if (notif) openNotificationDetailsModal(notif);
+      return;
+    }
+
+    if (action === 'edit-from-details') {
+      closeModal('modal-notification-details');
+      let notif = findNotificationById(id);
+      if (!notif) {
+        const res = await api(`/api/notifications/${id}`);
+        notif = res.notification;
+      }
+      if (notif) openNotificationModal({ notification: notif });
       return;
     }
 

@@ -379,6 +379,9 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
       incident_date: row.incident_date || row.notification_date,
       notification_date: row.notification_date,
       description: row.description,
+      created_by_id: row.created_by_id || null,
+      created_by_name: row.created_by_name || null,
+      created_by_email: row.created_by_email || null,
       created_at: row.created_at,
       updated_at: row.updated_at,
       alert_sequence: Number(row.alert_sequence || 0),
@@ -506,6 +509,9 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
     incident_date,
     notification_date,
     description,
+    created_by_id = null,
+    created_by_name = null,
+    created_by_email = null,
   }) {
     const tech = await getTechnicianById(Number(technician_id));
     if (!tech) return { error: 'NOT_FOUND_TECH' };
@@ -522,6 +528,9 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
         incident_date: safeIncidentDate,
         notification_date: safeNotifDate,
         description: String(description).trim(),
+        created_by_id: created_by_id ? String(created_by_id) : null,
+        created_by_name: created_by_name ? String(created_by_name).trim() : null,
+        created_by_email: created_by_email ? String(created_by_email).trim() : null,
       },
     });
     const created = rows[0];
