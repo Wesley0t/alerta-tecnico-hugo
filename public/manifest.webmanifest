@@ -1,14 +1,14 @@
 {
-  "name": "AlertaTécnico — Gestão de Notificações ISP",
+  "name": "AlertaTécnico — Operação de Campo ISP",
   "short_name": "AlertaTécnico",
-  "description": "Painel operacional de notificações, alertas e relatórios para técnicos de campo de provedor de internet.",
+  "description": "Gestão operacional de notificações, alertas e relatórios para técnicos de campo de provedor de internet.",
   "lang": "pt-BR",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#070d19",
-  "theme_color": "#0b1426",
+  "background_color": "#f8fafc",
+  "theme_color": "#ffffff",
   "categories": ["business", "productivity", "utilities"],
   "icons": [
     {

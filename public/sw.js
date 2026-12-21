@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alerta-tecnico-shell-v11';
+const CACHE_NAME = 'alerta-tecnico-shell-v15';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
