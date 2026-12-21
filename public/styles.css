@@ -1642,6 +1642,21 @@ textarea:focus {
   box-shadow: var(--focus-ring);
 }
 
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  cursor: not-allowed;
+  opacity: 0.85;
+}
+
+.br-date-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+  pointer-events: none;
+}
+
 .input-icon-wrap input[type="search"],
 .input-icon-wrap input[type="text"] {
   width: 100%;

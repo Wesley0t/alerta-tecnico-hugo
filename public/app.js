@@ -624,6 +624,14 @@
     if (bottomAdmin) bottomAdmin.hidden = !admin;
     document.getElementById('tech-restricted-hint').hidden = admin;
 
+    // Normal users cannot delete notifications or touch technician registry
+    const menuDelete = document.querySelector('#action-menu-popover [data-menu-exec="delete"]');
+    if (menuDelete) {
+      menuDelete.hidden = !admin;
+      const divider = document.querySelector('#action-menu-popover .action-menu-divider');
+      if (divider) divider.hidden = !admin;
+    }
+
     const user = state.currentUser;
     document.getElementById('current-user-name').textContent = user ? user.name : '—';
     const rolePill = document.getElementById('current-user-role');
@@ -1652,8 +1660,8 @@
                 <div class="table-actions" style="justify-content:flex-end;">
                   <button type="button" class="btn btn-secondary btn-sm" data-action="view-notif" data-id="${n.id}" data-context="${escapeHtml(previewCtx)}">${ICONS.eye}<span>Ver detalhes</span></button>
                   <button type="button" class="btn btn-action-copy btn-sm btn-icon-only" data-action="copy-notif" data-id="${n.id}" aria-label="Copiar" data-context="Copiar texto formatado da OS ${escapeHtml(n.service_order_id)}">${ICONS.copy}</button>
-                  <button type="button" class="btn btn-action-edit btn-sm btn-icon-only" data-action="edit-notif" data-id="${n.id}" aria-label="Editar" data-context="Alterar dados da OS ${escapeHtml(n.service_order_id)}">${ICONS.edit}</button>
-                  <button type="button" class="btn btn-action-delete btn-sm btn-icon-only" data-action="delete-notif" data-id="${n.id}" aria-label="Excluir" data-context="Remover alerta e recalcular contador">${ICONS.trash}</button>
+                  <button type="button" class="btn btn-action-edit btn-sm btn-icon-only" data-action="edit-notif" data-id="${n.id}" aria-label="Editar" data-context="Corrigir OS ou descrição (profissional e datas são bloqueados)">${ICONS.edit}</button>
+                  ${isAdmin() ? `<button type="button" class="btn btn-action-delete btn-sm btn-icon-only" data-action="delete-notif" data-id="${n.id}" aria-label="Excluir" data-context="Remover alerta e recalcular contador">${ICONS.trash}</button>` : ''}
                 </div>
               </td>
             </tr>
@@ -1741,8 +1749,8 @@
         <div class="tech-card-actions">
           <button type="button" class="btn btn-action-notify btn-sm btn-tech-main" data-action="notify-tech" data-id="${t.id}" data-context="Registrar ${t.notification_count + 1}º alerta para ${escapeHtml(t.name)}">${ICONS.bellPlus}<span>Notificar</span></button>
           <button type="button" class="btn btn-secondary btn-sm btn-tech-main" data-action="open-history" data-id="${t.id}" data-context="${t.notification_count ? `Consultar ${alertCountLabel(t.notification_count)} de ${escapeHtml(t.name)}` : 'Sem alertas anteriores'}">${ICONS.history}<span>Histórico</span></button>
-          <button type="button" class="btn btn-action-edit btn-sm btn-icon-only" data-action="edit-tech" data-id="${t.id}" aria-label="Editar" data-context="Editar nome, função ou status cadastral">${ICONS.edit}</button>
-          <button type="button" class="btn btn-action-delete btn-sm btn-icon-only" data-action="delete-tech" data-id="${t.id}" aria-label="Excluir" data-context="Excluir cadastro de ${escapeHtml(t.name)}">${ICONS.trash}</button>
+          ${isAdmin() ? `<button type="button" class="btn btn-action-edit btn-sm btn-icon-only" data-action="edit-tech" data-id="${t.id}" aria-label="Editar" data-context="Editar nome, função ou status cadastral">${ICONS.edit}</button>
+          <button type="button" class="btn btn-action-delete btn-sm btn-icon-only" data-action="delete-tech" data-id="${t.id}" aria-label="Excluir" data-context="Excluir cadastro de ${escapeHtml(t.name)}">${ICONS.trash}</button>` : ''}
         </div>
       </article>
     `
@@ -2453,6 +2461,16 @@
     const select = document.getElementById('notif-technician');
     const hint = document.getElementById('notif-tech-hint');
     const saveBtn = document.getElementById('btn-save-notification');
+    const lockedFieldIds = ['notif-technician', 'notif-incident-date', 'notif-date'];
+    const isEditing = Boolean(notification);
+    lockedFieldIds.forEach((fid) => {
+      document.getElementById(fid).disabled = isEditing;
+    });
+    document
+      .querySelectorAll('#modal-notification .br-date-btn')
+      .forEach((b) => {
+        b.disabled = isEditing;
+      });
 
     if (!state.technicians.length) {
       if (isAdmin()) {
@@ -2489,7 +2507,7 @@
       );
       document.getElementById('notif-date').value = formatDateBR(notification.notification_date);
       document.getElementById('notif-description').value = notification.description;
-      hint.textContent = '';
+      hint.textContent = 'Profissional e datas são bloqueados após o registro. Apenas OS e descrição podem ser corrigidas.';
     } else {
       const todayBr = formatDateBR(todayIso());
       document.getElementById('modal-notification-title').textContent = 'Nova Notificação';
@@ -2644,7 +2662,7 @@
             <div class="timeline-actions">
               <button type="button" class="btn btn-action-copy btn-sm" data-action="copy-notif" data-id="${n.id}">${ICONS.copy}<span>Copiar</span></button>
               <button type="button" class="btn btn-action-edit btn-sm" data-action="edit-notif" data-id="${n.id}">${ICONS.edit}<span>Editar</span></button>
-              <button type="button" class="btn btn-action-delete btn-sm" style="margin-left:auto;" data-action="delete-notif" data-id="${n.id}">${ICONS.trash}<span>Excluir</span></button>
+              ${isAdmin() ? `<button type="button" class="btn btn-action-delete btn-sm" style="margin-left:auto;" data-action="delete-notif" data-id="${n.id}">${ICONS.trash}<span>Excluir</span></button>` : ''}
             </div>
           </article>
         `
@@ -2820,6 +2838,32 @@
     const errorEl = document.getElementById('notif-form-error');
     errorEl.hidden = true;
 
+    const id = document.getElementById('notif-id').value;
+
+    if (id) {
+      const editPayload = {
+        service_order_id: document.getElementById('notif-os-id').value.trim(),
+        description: document.getElementById('notif-description').value.trim(),
+      };
+      const editBtn = document.getElementById('btn-save-notification');
+      setButtonLoading(editBtn, true, 'Salvando...');
+      try {
+        await api(`/api/notifications/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify(editPayload),
+        });
+        showToast('Notificação atualizada.');
+        closeModal('modal-notification');
+        await loadAllData();
+      } catch (err) {
+        errorEl.textContent = err.message;
+        errorEl.hidden = false;
+      } finally {
+        setButtonLoading(editBtn, false);
+      }
+      return;
+    }
+
     const rawIncidentDate = document.getElementById('notif-incident-date').value.trim();
     const isoIncidentDate = parseBRDateToIso(rawIncidentDate);
     if (!isoIncidentDate) {
@@ -2838,7 +2882,6 @@
       return;
     }
 
-    const id = document.getElementById('notif-id').value;
     const payload = {
       technician_id: Number(document.getElementById('notif-technician').value),
       service_order_id: document.getElementById('notif-os-id').value.trim(),
@@ -3154,6 +3197,10 @@
         if (!notif) notif = (await api(`/api/notifications/${targetId}`)).notification;
         if (notif) openNotificationModal({ notification: notif });
       } else if (mode === 'delete') {
+        if (!isAdmin()) {
+          showToast('Apenas administradores podem excluir notificações.', true);
+          return;
+        }
         openConfirmModal(
           'Excluir notificação',
           'Deseja remover esta notificação? O contador acumulado será recalculado.',
@@ -3264,12 +3311,14 @@
     }
 
     if (action === 'edit-tech') {
+      if (!isAdmin()) return;
       const tech = state.technicians.find((t) => t.id === id);
       if (tech) openTechnicianModal(tech);
       return;
     }
 
     if (action === 'delete-tech') {
+      if (!isAdmin()) return;
       const tech = state.technicians.find((t) => t.id === id);
       if (!tech) return;
       const warnExtra =
@@ -3333,6 +3382,10 @@
     }
 
     if (action === 'delete-notif') {
+      if (!isAdmin()) {
+        showToast('Apenas administradores podem excluir notificações.', true);
+        return;
+      }
       openConfirmModal(
         'Excluir notificação',
         'Deseja remover esta notificação? O contador acumulado será recalculado.',

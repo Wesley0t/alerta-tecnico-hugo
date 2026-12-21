@@ -343,6 +343,12 @@ function createApiHandler(store) {
           return sendJson(res, 200, { technician, notifications });
         }
 
+        if ((method === 'PUT' || method === 'PATCH' || method === 'DELETE') && !isAdmin) {
+          return sendJson(res, 403, {
+            error: 'Apenas administradores podem alterar ou excluir cadastros de técnicos.',
+          });
+        }
+
         if (method === 'PUT' || method === 'PATCH') {
           const body = await readJsonBody(req);
           if (body.name !== undefined && String(body.name).trim().length < 2) {
@@ -479,20 +485,37 @@ function createApiHandler(store) {
 
         if (method === 'PUT' || method === 'PATCH') {
           const body = await readJsonBody(req);
+          const existing = await store.getNotificationById(id);
+          if (!existing) {
+            return sendJson(res, 404, { error: 'Notificação não encontrada.' });
+          }
+
+          // Profissional e datas são imutáveis após o registro da notificação.
+          const changesTech =
+            body.technician_id !== undefined && Number(body.technician_id) !== Number(existing.technician_id);
+          const changesIncident =
+            body.incident_date !== undefined &&
+            String(body.incident_date).trim() !== String(existing.incident_date || existing.notification_date);
+          const changesNotifDate =
+            body.notification_date !== undefined &&
+            String(body.notification_date).trim() !== String(existing.notification_date);
+          if (changesTech || changesIncident || changesNotifDate) {
+            return sendJson(res, 403, {
+              error: 'O profissional e as datas não podem ser alterados após o registro da notificação.',
+            });
+          }
+
           if (body.service_order_id !== undefined && !String(body.service_order_id).trim()) {
             return sendJson(res, 400, { error: 'O ID da ordem de serviço não pode ficar vazio.' });
-          }
-          if (body.incident_date !== undefined && !DATE_REGEX.test(String(body.incident_date).trim())) {
-            return sendJson(res, 400, { error: 'Informe a data do ocorrido no formato DD/MM/AAAA.' });
-          }
-          if (body.notification_date !== undefined && !DATE_REGEX.test(String(body.notification_date).trim())) {
-            return sendJson(res, 400, { error: 'Informe a data da notificação no formato DD/MM/AAAA.' });
           }
           if (body.description !== undefined && String(body.description).trim().length < 3) {
             return sendJson(res, 400, { error: 'A descrição deve ter pelo menos 3 caracteres.' });
           }
 
-          const result = await store.updateNotification(id, body);
+          const result = await store.updateNotification(id, {
+            service_order_id: body.service_order_id,
+            description: body.description,
+          });
           if (result.error === 'NOT_FOUND') {
             return sendJson(res, 404, { error: 'Notificação não encontrada.' });
           }
@@ -503,6 +526,11 @@ function createApiHandler(store) {
         }
 
         if (method === 'DELETE') {
+          if (!isAdmin) {
+            return sendJson(res, 403, {
+              error: 'Apenas administradores podem excluir notificações.',
+            });
+          }
           const deleted = await store.deleteNotification(id);
           if (!deleted) {
             return sendJson(res, 404, { error: 'Notificação não encontrada.' });

@@ -311,3 +311,118 @@ test('Supabase store: Auth Admin/Login + incident_date + sb_secret_ header compl
     assert.equal(h.authorization, undefined);
   }
 });
+
+test('RBAC: normal user cannot edit/delete technicians or delete notifications; notification professional and dates are immutable', async (t) => {
+  const { server, baseUrl } = await startTestServer({ dbPath: ':memory:' });
+  t.after(() => server.close());
+
+  const json = (cookie, body, method = 'POST') => ({
+    method,
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify(body),
+  });
+
+  const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Admin', email: 'a@isp.com.br', password: 'password123' }),
+  });
+  const adminCookie = extractCookie(setupRes);
+
+  const { technician: techA } = await (
+    await fetch(`${baseUrl}/api/technicians`, json(adminCookie, { name: 'Tecnico A', role: 'Técnico' }))
+  ).json();
+  const { technician: techB } = await (
+    await fetch(`${baseUrl}/api/technicians`, json(adminCookie, { name: 'Auxiliar B', role: 'Auxiliar' }))
+  ).json();
+
+  await fetch(
+    `${baseUrl}/api/admin/users`,
+    json(adminCookie, { name: 'Operador', email: 'op@isp.com.br', password: 'userpass123', role: 'user' })
+  );
+  const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'op@isp.com.br', password: 'userpass123' }),
+  });
+  const userCookie = extractCookie(loginRes);
+
+  // Normal user may create notifications
+  const createRes = await fetch(
+    `${baseUrl}/api/notifications`,
+    json(userCookie, {
+      technician_id: techA.id,
+      service_order_id: 'OS-1',
+      incident_date: '2026-12-10',
+      notification_date: '2026-12-11',
+      description: 'Descrição inicial do ocorrido.',
+    })
+  );
+  assert.equal(createRes.status, 201);
+  const { notification } = await createRes.json();
+
+  // Normal user cannot change technician type or delete technicians
+  const editTech = await fetch(
+    `${baseUrl}/api/technicians/${techA.id}`,
+    json(userCookie, { role: 'Auxiliar' }, 'PUT')
+  );
+  assert.equal(editTech.status, 403);
+  const delTech = await fetch(`${baseUrl}/api/technicians/${techB.id}`, {
+    method: 'DELETE',
+    headers: { Cookie: userCookie },
+  });
+  assert.equal(delTech.status, 403);
+
+  // Professional and dates are immutable (even for admin)
+  for (const cookie of [userCookie, adminCookie]) {
+    const swapTech = await fetch(
+      `${baseUrl}/api/notifications/${notification.id}`,
+      json(cookie, { technician_id: techB.id }, 'PUT')
+    );
+    assert.equal(swapTech.status, 403);
+    const changeDate = await fetch(
+      `${baseUrl}/api/notifications/${notification.id}`,
+      json(cookie, { notification_date: '2026-12-20' }, 'PUT')
+    );
+    assert.equal(changeDate.status, 403);
+    const changeIncident = await fetch(
+      `${baseUrl}/api/notifications/${notification.id}`,
+      json(cookie, { incident_date: '2026-12-01' }, 'PUT')
+    );
+    assert.equal(changeIncident.status, 403);
+  }
+
+  // Description can still be corrected, and the locked fields stay intact
+  const okEdit = await fetch(
+    `${baseUrl}/api/notifications/${notification.id}`,
+    json(
+      userCookie,
+      { technician_id: techA.id, notification_date: '2026-12-11', description: 'Descrição corrigida.' },
+      'PUT'
+    )
+  );
+  assert.equal(okEdit.status, 200);
+  const edited = (await okEdit.json()).notification;
+  assert.equal(edited.description, 'Descrição corrigida.');
+  assert.equal(edited.technician_id, techA.id);
+  assert.equal(edited.notification_date, '2026-12-11');
+
+  // Only admin can delete notifications
+  const userDelete = await fetch(`${baseUrl}/api/notifications/${notification.id}`, {
+    method: 'DELETE',
+    headers: { Cookie: userCookie },
+  });
+  assert.equal(userDelete.status, 403);
+  const adminDelete = await fetch(`${baseUrl}/api/notifications/${notification.id}`, {
+    method: 'DELETE',
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(adminDelete.status, 200);
+
+  // Admin keeps full control over technicians
+  const adminEditTech = await fetch(
+    `${baseUrl}/api/technicians/${techA.id}`,
+    json(adminCookie, { role: 'Auxiliar' }, 'PUT')
+  );
+  assert.equal(adminEditTech.status, 200);
+});
