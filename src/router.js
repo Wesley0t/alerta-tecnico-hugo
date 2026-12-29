@@ -1,4 +1,5 @@
-const { normalizeRole, normalizeUserRole } = require('./roles');
+const { normalizeRole, normalizeUserRole, normalizeSeverity, severityLabel } = require('./roles');
+const { createGoogleSheetsSync } = require('./googleSheetsSync');
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -112,7 +113,20 @@ function csvEscape(value) {
   return str;
 }
 
-function createApiHandler(store) {
+function createApiHandler(store, { sheetsSync } = {}) {
+  const sync = sheetsSync || createGoogleSheetsSync();
+
+  async function syncAllToSheets() {
+    if (!sync.isConfigured()) {
+      return { configured: false, synced: false };
+    }
+    const [notifications, technicians] = await Promise.all([
+      store.listNotifications(),
+      store.listTechnicians({ includeInactive: true }),
+    ]);
+    return sync.syncFullSnapshot(notifications, technicians);
+  }
+
   return async function handleApi(req, res, url) {
     const { pathname, searchParams } = url;
     const method = req.method.toUpperCase();
@@ -204,6 +218,100 @@ function createApiHandler(store) {
       }
 
       const isAdmin = currentUser.role === 'admin';
+
+      // --- Admin Google Sheets Sync Routes (ADMIN ONLY) ---
+      if (pathname === '/api/admin/google-sheets/status' && method === 'GET') {
+        if (!isAdmin) {
+          return sendJson(res, 403, { error: 'Acesso restrito ao administrador.' });
+        }
+        return sendJson(res, 200, sync.getStatus());
+      }
+
+      if (pathname === '/api/admin/google-sheets/sync' && method === 'POST') {
+        if (!isAdmin) {
+          return sendJson(res, 403, { error: 'Acesso restrito ao administrador.' });
+        }
+        if (!sync.isConfigured()) {
+          return sendJson(res, 400, {
+            error:
+              'Planilha do Google Drive não configurada. Defina GOOGLE_SHEETS_WEBHOOK_URL no ambiente.',
+          });
+        }
+        const [notifications, technicians] = await Promise.all([
+          store.listNotifications(),
+          store.listTechnicians({ includeInactive: true }),
+        ]);
+        const result = await sync.syncFullSnapshot(notifications, technicians);
+        if (!result.synced) {
+          return sendJson(res, 502, {
+            error: result.error || 'Não foi possível sincronizar com a planilha do Google Drive.',
+            status: sync.getStatus(),
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          notifications_synced: notifications.length,
+          technicians_synced: technicians.length,
+          status: sync.getStatus(),
+        });
+      }
+
+      // --- Admin Deletion Requests Routes (ADMIN ONLY) ---
+      if (
+        pathname === '/api/admin/deletion-requests' ||
+        pathname.startsWith('/api/admin/deletion-requests/')
+      ) {
+        if (!isAdmin) {
+          return sendJson(res, 403, { error: 'Acesso restrito ao administrador.' });
+        }
+
+        if (method === 'GET' && pathname === '/api/admin/deletion-requests') {
+          const status = searchParams.get('status') || 'pending';
+          const deletionRequests = await store.listDeletionRequests({ status });
+          return sendJson(res, 200, { deletion_requests: deletionRequests });
+        }
+
+        const reviewMatch = pathname.match(/^\/api\/admin\/deletion-requests\/(\d+)\/(approve|reject)$/);
+        if (method === 'POST' && reviewMatch) {
+          const reqId = Number(reviewMatch[1]);
+          const action = reviewMatch[2];
+          const reviewer = {
+            reviewed_by_id: currentUser.id,
+            reviewed_by_name: currentUser.name,
+          };
+
+          if (action === 'approve') {
+            const result = await store.approveDeletionRequest(reqId, reviewer);
+            if (result.error === 'NOT_FOUND') {
+              return sendJson(res, 404, { error: 'Solicitação de exclusão não encontrada.' });
+            }
+            if (result.error === 'ALREADY_REVIEWED') {
+              return sendJson(res, 409, { error: 'Esta solicitação já foi analisada.' });
+            }
+            const sheetsSyncResult = await syncAllToSheets();
+            return sendJson(res, 200, {
+              approved: true,
+              deletion_request: result.data.request,
+              deleted_notification: result.data.deleted_notification,
+              sheets_sync: sheetsSyncResult,
+            });
+          }
+
+          if (action === 'reject') {
+            const result = await store.rejectDeletionRequest(reqId, reviewer);
+            if (result.error === 'NOT_FOUND') {
+              return sendJson(res, 404, { error: 'Solicitação de exclusão não encontrada.' });
+            }
+            if (result.error === 'ALREADY_REVIEWED') {
+              return sendJson(res, 409, { error: 'Esta solicitação já foi analisada.' });
+            }
+            return sendJson(res, 200, {
+              rejected: true,
+              deletion_request: result.data,
+            });
+          }
+        }
+      }
 
       // --- Admin Panel Routes (ADMIN ONLY) ---
       if (pathname === '/api/admin/users' || pathname.startsWith('/api/admin/users/')) {
@@ -327,7 +435,10 @@ function createApiHandler(store) {
           role,
           active: body.active !== undefined ? Boolean(body.active) : true,
         });
-        return sendJson(res, 201, { technician });
+        const sheetsSyncResult = sync.isConfigured()
+          ? await sync.syncTechniciansSummary(await store.listTechnicians({ includeInactive: true }))
+          : { configured: false, synced: false };
+        return sendJson(res, 201, { technician, sheets_sync: sheetsSyncResult });
       }
 
       const techMatch = pathname.match(/^\/api\/technicians\/(\d+)$/);
@@ -361,7 +472,10 @@ function createApiHandler(store) {
           if (!updated) {
             return sendJson(res, 404, { error: 'Técnico não encontrado.' });
           }
-          return sendJson(res, 200, { technician: updated });
+          const sheetsSyncResult = sync.isConfigured()
+            ? await sync.syncTechniciansSummary(await store.listTechnicians({ includeInactive: true }))
+            : { configured: false, synced: false };
+          return sendJson(res, 200, { technician: updated, sheets_sync: sheetsSyncResult });
         }
 
         if (method === 'DELETE') {
@@ -369,7 +483,8 @@ function createApiHandler(store) {
           if (!deleted) {
             return sendJson(res, 404, { error: 'Técnico não encontrado.' });
           }
-          return sendJson(res, 200, { deleted });
+          const sheetsSyncResult = await syncAllToSheets();
+          return sendJson(res, 200, { deleted, sheets_sync: sheetsSyncResult });
         }
       }
 
@@ -389,6 +504,7 @@ function createApiHandler(store) {
           'Cargo',
           'Alerta Nº',
           'Total Alertas',
+          'Gravidade',
           'ID Ordem de Serviço',
           'Descrição do Ocorrido',
           'Criado por',
@@ -403,6 +519,7 @@ function createApiHandler(store) {
             n.technician_role || 'Técnico',
             n.alert_sequence,
             n.technician_total_alerts,
+            severityLabel(n.severity),
             n.service_order_id,
             n.description,
             n.created_by_name || n.created_by_email || '',
@@ -435,6 +552,10 @@ function createApiHandler(store) {
         const serviceOrderId = String(body.service_order_id || '').trim();
         const incidentDate = String(body.incident_date || '').trim();
         const notificationDate = String(body.notification_date || '').trim();
+        const severity =
+          body.severity === undefined || body.severity === null || String(body.severity).trim() === ''
+            ? 'moderado'
+            : normalizeSeverity(body.severity);
         const description = String(body.description || '').trim();
 
         if (!Number.isInteger(technicianId) || technicianId <= 0) {
@@ -449,6 +570,9 @@ function createApiHandler(store) {
         if (!DATE_REGEX.test(notificationDate)) {
           return sendJson(res, 400, { error: 'Informe a data da notificação no formato DD/MM/AAAA.' });
         }
+        if (!severity) {
+          return sendJson(res, 400, { error: 'Selecione uma gravidade válida (Moderado ou Grave).' });
+        }
         if (description.length < 3) {
           return sendJson(res, 400, { error: 'Descreva o ocorrido (mínimo 3 caracteres).' });
         }
@@ -458,6 +582,7 @@ function createApiHandler(store) {
           service_order_id: serviceOrderId,
           incident_date: incidentDate,
           notification_date: notificationDate,
+          severity,
           description,
           created_by_id: currentUser.id,
           created_by_name: currentUser.name,
@@ -468,7 +593,51 @@ function createApiHandler(store) {
           return sendJson(res, 404, { error: 'Profissional selecionado não encontrado.' });
         }
 
-        return sendJson(res, 201, { notification: result.data });
+        const sheetsSyncResult = sync.isConfigured()
+          ? await sync.syncUpsertNotification(
+              result.data,
+              await store.listTechnicians({ includeInactive: true })
+            )
+          : { configured: false, synced: false };
+
+        return sendJson(res, 201, { notification: result.data, sheets_sync: sheetsSyncResult });
+      }
+
+      const notifDeleteReqMatch = pathname.match(/^\/api\/notifications\/(\d+)\/deletion-request$/);
+      if (method === 'POST' && notifDeleteReqMatch) {
+        const notifId = Number(notifDeleteReqMatch[1]);
+        const body = await readJsonBody(req);
+        const reason = String(body.reason || '').trim();
+
+        if (reason.length < 5) {
+          return sendJson(res, 400, {
+            error: 'Informe o motivo da solicitação de exclusão (mínimo 5 caracteres).',
+          });
+        }
+        if (reason.length > 500) {
+          return sendJson(res, 400, {
+            error: 'O motivo deve ter no máximo 500 caracteres.',
+          });
+        }
+
+        const result = await store.createDeletionRequest({
+          notification_id: notifId,
+          requested_by_id: currentUser.id,
+          requested_by_name: currentUser.name,
+          requested_by_email: currentUser.email,
+          reason,
+        });
+
+        if (result.error === 'NOT_FOUND') {
+          return sendJson(res, 404, { error: 'Notificação não encontrada.' });
+        }
+        if (result.error === 'ALREADY_PENDING') {
+          return sendJson(res, 409, {
+            error: 'Já existe uma solicitação de exclusão pendente para esta notificação.',
+          });
+        }
+
+        return sendJson(res, 201, { deletion_request: result.data });
       }
 
       const notifMatch = pathname.match(/^\/api\/notifications\/(\d+)$/);
@@ -508,12 +677,20 @@ function createApiHandler(store) {
           if (body.service_order_id !== undefined && !String(body.service_order_id).trim()) {
             return sendJson(res, 400, { error: 'O ID da ordem de serviço não pode ficar vazio.' });
           }
+          let nextSeverity = undefined;
+          if (body.severity !== undefined) {
+            nextSeverity = normalizeSeverity(body.severity);
+            if (!nextSeverity) {
+              return sendJson(res, 400, { error: 'Selecione uma gravidade válida (Moderado ou Grave).' });
+            }
+          }
           if (body.description !== undefined && String(body.description).trim().length < 3) {
             return sendJson(res, 400, { error: 'A descrição deve ter pelo menos 3 caracteres.' });
           }
 
           const result = await store.updateNotification(id, {
             service_order_id: body.service_order_id,
+            severity: nextSeverity,
             description: body.description,
           });
           if (result.error === 'NOT_FOUND') {
@@ -522,7 +699,13 @@ function createApiHandler(store) {
           if (result.error === 'NOT_FOUND_TECH') {
             return sendJson(res, 404, { error: 'Profissional selecionado não encontrado.' });
           }
-          return sendJson(res, 200, { notification: result.data });
+          const sheetsSyncResult = sync.isConfigured()
+            ? await sync.syncUpsertNotification(
+                result.data,
+                await store.listTechnicians({ includeInactive: true })
+              )
+            : { configured: false, synced: false };
+          return sendJson(res, 200, { notification: result.data, sheets_sync: sheetsSyncResult });
         }
 
         if (method === 'DELETE') {
@@ -535,7 +718,8 @@ function createApiHandler(store) {
           if (!deleted) {
             return sendJson(res, 404, { error: 'Notificação não encontrada.' });
           }
-          return sendJson(res, 200, { deleted });
+          const sheetsSyncResult = await syncAllToSheets();
+          return sendJson(res, 200, { deleted, sheets_sync: sheetsSyncResult });
         }
       }
 

@@ -10,9 +10,11 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="AlertaTécnico" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
-  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-  <title>AlertaTécnico — Operação de Campo ISP</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png?v=2" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png?v=2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=2" />
+  <title>AlertaTécnico — Laser Internet</title>
   <script>
     (function () {
       try {
@@ -35,89 +37,144 @@
   <!-- Initial Boot Loader -->
   <div class="boot-loader" id="boot-loader" role="status" aria-live="polite">
     <div class="boot-card">
+      <img src="/icons/icon-192.png?v=2" alt="Laser Internet — AlertaTécnico" class="boot-logo" width="56" height="56" />
       <div class="spinner spinner-lg"></div>
-      <div class="boot-title">AlertaTécnico</div>
+      <div class="boot-title">AlertaTécnico · Laser Internet</div>
       <div class="boot-sub">Conectando ao ambiente operacional</div>
     </div>
   </div>
 
-  <!-- AUTH SCREEN -->
+  <!-- AUTH SCREEN (Enterprise Fiber-Optic Portal with Neon-Blue Microparticles) -->
   <div class="auth-screen" id="auth-screen" hidden>
+    <canvas class="auth-particles-canvas" id="auth-particles-canvas" aria-hidden="true"></canvas>
+    <div class="auth-ambient-glow auth-glow-1" aria-hidden="true"></div>
+    <div class="auth-ambient-glow auth-glow-2" aria-hidden="true"></div>
+
     <div class="auth-theme-corner">
-      <button type="button" class="theme-toggle-btn" data-toggle-theme aria-label="Alternar tema claro ou escuro">
+      <button type="button" class="theme-toggle-btn auth-theme-btn" data-toggle-theme aria-label="Alternar tema do painel interno">
         <span class="theme-icon" aria-hidden="true"></span>
         <span class="theme-label">Escuro</span>
       </button>
     </div>
 
-    <div class="auth-card">
-      <div class="auth-brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-            <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
-          </svg>
-        </div>
-        <div>
-          <h1 class="auth-title">AlertaTécnico</h1>
-          <p class="auth-subtitle" id="auth-subtitle">Operação de Campo ISP</p>
-        </div>
-      </div>
+    <div class="auth-frame">
+      <div class="auth-card">
+        <div class="auth-card-topline" aria-hidden="true"></div>
 
-      <!-- Setup First Admin Form -->
-      <form id="form-setup-admin" class="auth-form" hidden>
-        <div class="auth-info-banner">
-          <strong>Configuração inicial:</strong> defina a conta principal de <strong>Administrador</strong> para habilitar o cadastro da equipe técnica.
+        <div class="auth-brand-center">
+          <img src="/icons/logo.png?v=2" alt="Laser Internet — Alerta Técnico ISP" class="auth-center-logo" width="156" height="176" />
         </div>
 
-        <div class="form-group">
-          <label for="setup-name">Nome Completo <span class="req">*</span></label>
-          <input type="text" id="setup-name" placeholder="Ex.: Hugo Martins" required maxlength="120" autocomplete="name" />
-        </div>
+        <p class="auth-subtitle auth-subtitle-center" id="auth-subtitle" hidden></p>
 
-        <div class="form-group">
-          <label for="setup-email">E-mail Corporativo <span class="req">*</span></label>
-          <input type="email" id="setup-email" placeholder="gerencia@provedor.com.br" required autocomplete="email" />
-        </div>
-
-        <div class="form-group">
-          <label for="setup-password">Senha (mínimo 6 caracteres) <span class="req">*</span></label>
-          <input type="password" id="setup-password" placeholder="••••••••" required minlength="6" autocomplete="new-password" />
-        </div>
-
-        <div class="form-group">
-          <label for="setup-password-confirm">Confirmar Senha <span class="req">*</span></label>
-          <input type="password" id="setup-password-confirm" placeholder="••••••••" required minlength="6" autocomplete="new-password" />
-        </div>
-
-        <div class="form-error" id="setup-form-error" hidden></div>
-
-        <button type="submit" class="btn btn-primary btn-lg btn-block" id="btn-setup-submit">
-          Concluir Configuração
-        </button>
-      </form>
-
-      <!-- Login Form -->
-      <form id="form-login" class="auth-form" hidden>
-        <div class="form-group">
-          <label for="login-email">E-mail <span class="req">*</span></label>
-          <input type="email" id="login-email" placeholder="nome@provedor.com.br" required autocomplete="email" />
-        </div>
-
-        <div class="form-group">
-          <label for="login-password">Senha <span class="req">*</span></label>
-          <div class="password-wrap">
-            <input type="password" id="login-password" placeholder="••••••••" required autocomplete="current-password" />
-            <button type="button" class="password-toggle" id="btn-toggle-login-pass" aria-label="Mostrar ou ocultar senha">Mostrar</button>
+        <!-- Setup First Admin Form -->
+        <form id="form-setup-admin" class="auth-form" hidden>
+          <div class="auth-info-banner">
+            <strong>Primeiro acesso:</strong> configure a conta principal de <strong>Administrador</strong> para liberar o cadastro da equipe técnica.
           </div>
-        </div>
 
-        <div class="form-error" id="login-form-error" hidden></div>
+          <div class="form-group">
+            <label for="setup-name">Nome Completo <span class="req">*</span></label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+              </span>
+              <input type="text" id="setup-name" placeholder="Ex.: Hugo Martins" required maxlength="120" autocomplete="name" />
+            </div>
+          </div>
 
-        <button type="submit" class="btn btn-primary btn-lg btn-block" id="btn-login-submit">
-          Acessar Sistema
-        </button>
-      </form>
+          <div class="form-group">
+            <label for="setup-email">E-mail Corporativo <span class="req">*</span></label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
+                  <polyline points="22,6 12,13 2,6"></polyline>
+                </svg>
+              </span>
+              <input type="email" id="setup-email" placeholder="gerencia@provedor.com.br" required autocomplete="email" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="setup-password">Senha (mínimo 6 caracteres) <span class="req">*</span></label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+              </span>
+              <input type="password" id="setup-password" placeholder="••••••••" required minlength="6" autocomplete="new-password" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="setup-password-confirm">Confirmar Senha <span class="req">*</span></label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
+              </span>
+              <input type="password" id="setup-password-confirm" placeholder="••••••••" required minlength="6" autocomplete="new-password" />
+            </div>
+          </div>
+
+          <div class="form-error" id="setup-form-error" hidden></div>
+
+          <button type="submit" class="btn auth-submit-btn btn-lg btn-block" id="btn-setup-submit">
+            <span>Concluir Configuração</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+              <polyline points="12 5 19 12 12 19"></polyline>
+            </svg>
+          </button>
+        </form>
+
+        <!-- Login Form -->
+        <form id="form-login" class="auth-form" hidden>
+          <div class="form-group">
+            <label for="login-email">E-mail Corporativo <span class="req">*</span></label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
+                  <polyline points="22,6 12,13 2,6"></polyline>
+                </svg>
+              </span>
+              <input type="email" id="login-email" placeholder="nome@provedor.com.br" required autocomplete="email" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="login-password">Senha <span class="req">*</span></label>
+            <div class="password-wrap auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+              </span>
+              <input type="password" id="login-password" placeholder="••••••••" required autocomplete="current-password" />
+              <button type="button" class="password-toggle" id="btn-toggle-login-pass" aria-label="Mostrar ou ocultar senha">Mostrar</button>
+            </div>
+          </div>
+
+          <div class="form-error" id="login-form-error" hidden></div>
+
+          <button type="submit" class="btn auth-submit-btn btn-lg btn-block" id="btn-login-submit">
+            <span>Acessar Sistema</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+              <polyline points="12 5 19 12 12 19"></polyline>
+            </svg>
+          </button>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -127,14 +184,8 @@
       <div class="topnav-inner">
         <div class="topnav-left">
           <div class="brand">
-            <div class="brand-mark" aria-hidden="true">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-                <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
-              </svg>
-            </div>
+            <img src="/icons/icon-192.png?v=2" alt="Laser Internet — AlertaTécnico" class="brand-logo-img" width="36" height="36" />
             <span class="brand-name">AlertaTécnico</span>
-            <span class="brand-tag">ISP</span>
           </div>
 
           <nav class="topnav-nav" aria-label="Navegação principal">
@@ -142,7 +193,10 @@
             <button type="button" class="nav-item" data-view="notifications">Notificações</button>
             <button type="button" class="nav-item" data-view="technicians">Técnicos</button>
             <button type="button" class="nav-item" data-view="reports">Relatórios</button>
-            <button type="button" class="nav-item" data-view="admin" id="nav-admin" hidden>Administração</button>
+            <button type="button" class="nav-item" data-view="admin" id="nav-admin" hidden>
+              <span>Administração</span>
+              <span class="nav-badge" id="nav-admin-badge" hidden>0</span>
+            </button>
           </nav>
         </div>
 
@@ -164,25 +218,11 @@
             </svg>
           </button>
 
-          <button type="button" class="theme-toggle-btn desktop-only-theme" data-toggle-theme aria-label="Alternar tema">
-            <span class="theme-icon" aria-hidden="true"></span>
-            <span class="theme-label">Escuro</span>
-          </button>
-
-          <div class="topnav-divider desktop-only-user" aria-hidden="true"></div>
-
-          <div class="topnav-user desktop-only-user" id="sidebar-user">
-            <div class="topnav-user-info">
-              <span class="topnav-user-name" id="current-user-name">—</span>
-              <span class="user-role-pill" id="current-user-role">Operador</span>
-            </div>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-logout" data-context="Encerrar sessão atual neste navegador">
-              Sair
-            </button>
-          </div>
-
-          <button type="button" class="mobile-account-btn" id="btn-mobile-account" aria-label="Menu da conta">
-            <span id="mobile-account-initials">U</span>
+          <button type="button" class="user-menu-btn" id="btn-mobile-account" aria-label="Opções do usuário" aria-haspopup="menu" aria-expanded="false" data-context="Conta, tema e sair">
+            <span class="user-menu-avatar" id="mobile-account-initials">U</span>
+            <svg class="user-menu-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
           </button>
         </div>
       </div>
@@ -260,6 +300,16 @@
       <main class="content">
         <!-- VIEW: DASHBOARD -->
         <section class="view active" id="view-dashboard">
+          <div class="admin-pending-banner" id="admin-pending-deletion-banner" hidden>
+            <div class="admin-pending-banner-content">
+              <span class="admin-pending-dot" aria-hidden="true"></span>
+              <span id="admin-pending-deletion-text">Existem solicitações de exclusão pendentes.</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-go="admin">
+              Revisar em Administração →
+            </button>
+          </div>
+
           <!-- Row 1: Distinct Volume & Status Categories (Zero Duplication, Equal Spacing) -->
           <div class="stat-grid">
             <button type="button" class="stat-card stat-card-interactive" data-kpi-go="notifications" id="stat-card-total">
@@ -674,6 +724,17 @@
 
         <!-- VIEW: ADMIN PANEL (Duplicate KPI row deleted; clean unified workspace) -->
         <section class="view" id="view-admin">
+          <section class="panel deletion-requests-panel" id="admin-deletion-requests-panel">
+            <div class="panel-header">
+              <div class="panel-heading-inline">
+                <h2 class="panel-title">Solicitações de Exclusão</h2>
+                <span class="meta-count-pill" id="admin-deletion-requests-pill">0 pendentes</span>
+              </div>
+              <span class="panel-subtitle-inline">Pedidos enviados por operadores para análise e exclusão</span>
+            </div>
+            <div class="deletion-requests-wrap" id="admin-deletion-requests-wrap"></div>
+          </section>
+
           <div class="admin-grid">
             <section class="panel">
               <div class="panel-header">
@@ -685,32 +746,58 @@
               <div class="table-wrap" id="admin-users-table-wrap"></div>
             </section>
 
-            <section class="panel">
-              <div class="panel-header">
-                <h2 class="panel-title">Inclusão Rápida na Equipe</h2>
-              </div>
-
-              <form id="form-admin-quick-tech" class="panel-form">
-                <div class="form-group">
-                  <label for="admin-tech-name">Nome Completo <span class="req">*</span></label>
-                  <input type="text" id="admin-tech-name" placeholder="Ex.: Carlos Eduardo Silva" required maxlength="120" />
+            <div class="admin-side-stack">
+              <section class="panel">
+                <div class="panel-header">
+                  <h2 class="panel-title">Inclusão Rápida na Equipe</h2>
                 </div>
 
-                <div class="form-group">
-                  <label for="admin-tech-role">Função em Campo <span class="req">*</span></label>
-                  <select id="admin-tech-role" required>
-                    <option value="Técnico">Técnico</option>
-                    <option value="Auxiliar">Auxiliar</option>
-                  </select>
+                <form id="form-admin-quick-tech" class="panel-form">
+                  <div class="form-group">
+                    <label for="admin-tech-name">Nome Completo <span class="req">*</span></label>
+                    <input type="text" id="admin-tech-name" placeholder="Ex.: Carlos Eduardo Silva" required maxlength="120" />
+                  </div>
+
+                  <div class="form-group">
+                    <label for="admin-tech-role">Função em Campo <span class="req">*</span></label>
+                    <select id="admin-tech-role" required>
+                      <option value="Técnico">Técnico</option>
+                      <option value="Auxiliar">Auxiliar</option>
+                    </select>
+                  </div>
+
+                  <div class="form-error" id="admin-tech-error" hidden></div>
+
+                  <button type="submit" class="btn btn-secondary" id="btn-admin-add-tech">
+                    <span>Adicionar à Equipe</span>
+                  </button>
+                </form>
+              </section>
+
+              <section class="panel" id="admin-sheets-panel">
+                <div class="panel-header">
+                  <div class="panel-heading-inline">
+                    <h2 class="panel-title">Planilha Google Drive</h2>
+                    <span class="status-pill status-inactive" id="sheets-status-pill">Verificando...</span>
+                  </div>
                 </div>
 
-                <div class="form-error" id="admin-tech-error" hidden></div>
-
-                <button type="submit" class="btn btn-secondary" id="btn-admin-add-tech">
-                  <span>Adicionar à Equipe</span>
-                </button>
-              </form>
-            </section>
+                <div class="panel-form">
+                  <p class="sheets-status-desc" id="sheets-status-desc">
+                    Espelhamento automático das abas <strong>Alertas</strong> e <strong>Resumo por Técnico</strong>.
+                  </p>
+                  <div class="form-error" id="sheets-sync-error" hidden></div>
+                  <button type="button" class="btn btn-secondary" id="btn-sync-sheets" data-context="Enviar todos os alertas e resumo da equipe para a planilha no Google Drive">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="23 4 23 10 17 10"></polyline>
+                      <polyline points="1 20 1 14 7 14"></polyline>
+                      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                    </svg>
+                    <span>Sincronizar Planilha Agora</span>
+                  </button>
+                </div>
+              </section>
+            </div>
           </div>
         </section>
       </main>
@@ -768,6 +855,7 @@
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
         </svg>
         <span>Admin</span>
+        <span class="bottom-nav-badge" id="bottom-nav-admin-badge" hidden>0</span>
       </button>
     </nav>
   </div>
@@ -795,6 +883,32 @@
         <div class="form-group">
           <label for="notif-os-id">ID da Ordem de Serviço <span class="req">*</span></label>
           <input type="text" id="notif-os-id" placeholder="Ex.: OS-48291" required maxlength="80" />
+        </div>
+
+        <div class="form-group">
+          <label>Gravidade <span class="req">*</span></label>
+          <div class="severity-selector" role="radiogroup" aria-label="Gravidade da notificação">
+            <label class="severity-option severity-option-moderado">
+              <input type="radio" name="notif-severity" id="notif-severity-moderado" value="moderado" checked required />
+              <span class="severity-option-card">
+                <span class="severity-dot"></span>
+                <span class="severity-option-text">
+                  <strong>Moderado</strong>
+                  <small>Desvio operacional leve ou pontual</small>
+                </span>
+              </span>
+            </label>
+            <label class="severity-option severity-option-grave">
+              <input type="radio" name="notif-severity" id="notif-severity-grave" value="grave" required />
+              <span class="severity-option-card">
+                <span class="severity-dot"></span>
+                <span class="severity-option-text">
+                  <strong>Grave</strong>
+                  <small>Falha crítica, segurança ou reincidência</small>
+                </span>
+              </span>
+            </label>
+          </div>
         </div>
 
         <div class="form-row">
@@ -967,6 +1081,43 @@
     </div>
   </div>
 
+  <!-- MODAL: Request Notification Deletion (Operador) -->
+  <div class="modal-overlay" id="modal-deletion-request" role="dialog" aria-modal="true" aria-labelledby="modal-del-req-title">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="modal-del-req-title">Solicitar Exclusão</h2>
+          <p class="modal-subtitle">Envie o motivo para que o administrador analise e remova esta notificação.</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="modal-deletion-request" aria-label="Fechar">✕</button>
+      </div>
+
+      <form id="form-deletion-request" class="modal-body">
+        <input type="hidden" id="del-req-notif-id" />
+
+        <div class="del-req-summary" id="del-req-summary"></div>
+
+        <div class="form-group">
+          <label for="del-req-reason">Motivo da solicitação <span class="req">*</span></label>
+          <div class="quick-reason-chips" id="quick-reason-chips">
+            <button type="button" class="quick-reason-chip" data-quick-reason="Notificação registrada para o técnico incorreto.">Técnico incorreto</button>
+            <button type="button" class="quick-reason-chip" data-quick-reason="Ordem de Serviço informada incorretamente.">OS incorreta</button>
+            <button type="button" class="quick-reason-chip" data-quick-reason="Notificação lançada em duplicidade.">Registro duplicado</button>
+            <button type="button" class="quick-reason-chip" data-quick-reason="Ocorrência registrada indevidamente.">Lançamento indevido</button>
+          </div>
+          <textarea id="del-req-reason" rows="3" maxlength="500" placeholder="Explique brevemente por que esta notificação precisa ser excluída..." required></textarea>
+        </div>
+
+        <div class="form-error" id="del-req-form-error" hidden></div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-deletion-request">Cancelar</button>
+          <button type="submit" class="btn btn-danger" id="btn-submit-deletion-request">Enviar Solicitação</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: Confirm Delete -->
   <div class="modal-overlay" id="modal-confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="modal modal-sm">
@@ -1041,6 +1192,13 @@
       <span>Editar</span>
     </button>
     <div class="action-menu-divider" role="separator"></div>
+    <button type="button" class="action-menu-item is-warn" data-menu-exec="request-delete" role="menuitem" hidden>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path>
+        <line x1="4" y1="22" x2="4" y2="15"></line>
+      </svg>
+      <span>Solicitar exclusão</span>
+    </button>
     <button type="button" class="action-menu-item is-danger" data-menu-exec="delete" role="menuitem">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="3 6 5 6 21 6"></polyline>

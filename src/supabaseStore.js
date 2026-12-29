@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const { normalizeRole, normalizeUserRole } = require('./roles');
+const { normalizeRole, normalizeUserRole, normalizeSeverity } = require('./roles');
 
 function sanitizePostgrestSearch(input) {
   return String(input || '')
@@ -378,6 +378,8 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
       service_order_id: row.service_order_id,
       incident_date: row.incident_date || row.notification_date,
       notification_date: row.notification_date,
+      severity: normalizeSeverity(row.severity) || 'moderado',
+      has_pending_deletion_request: Boolean(row.has_pending_deletion_request),
       description: row.description,
       created_by_id: row.created_by_id || null,
       created_by_name: row.created_by_name || null,
@@ -484,7 +486,7 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
     if (cleaned) {
       q.set(
         'or',
-        `(technician_name.ilike.*${cleaned}*,technician_role.ilike.*${cleaned}*,service_order_id.ilike.*${cleaned}*,description.ilike.*${cleaned}*)`
+        `(technician_name.ilike.*${cleaned}*,technician_role.ilike.*${cleaned}*,service_order_id.ilike.*${cleaned}*,severity.ilike.*${cleaned}*,description.ilike.*${cleaned}*)`
       );
     }
 
@@ -508,6 +510,7 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
     service_order_id,
     incident_date,
     notification_date,
+    severity = 'moderado',
     description,
     created_by_id = null,
     created_by_name = null,
@@ -518,6 +521,7 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
 
     const safeNotifDate = String(notification_date).trim();
     const safeIncidentDate = String(incident_date || safeNotifDate).trim();
+    const safeSeverity = normalizeSeverity(severity) || 'moderado';
 
     const rows = await requestRest('notifications', {
       method: 'POST',
@@ -527,6 +531,7 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
         service_order_id: String(service_order_id).trim(),
         incident_date: safeIncidentDate,
         notification_date: safeNotifDate,
+        severity: safeSeverity,
         description: String(description).trim(),
         created_by_id: created_by_id ? String(created_by_id) : null,
         created_by_name: created_by_name ? String(created_by_name).trim() : null,
@@ -539,7 +544,7 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
 
   async function updateNotification(
     id,
-    { technician_id, service_order_id, incident_date, notification_date, description }
+    { technician_id, service_order_id, incident_date, notification_date, severity, description }
   ) {
     const existing = await getNotificationById(id);
     if (!existing) return { error: 'NOT_FOUND' };
@@ -556,6 +561,8 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
         incident_date !== undefined ? String(incident_date).trim() : existing.incident_date,
       notification_date:
         notification_date !== undefined ? String(notification_date).trim() : existing.notification_date,
+      severity:
+        severity !== undefined ? normalizeSeverity(severity) || existing.severity : existing.severity,
       description: description !== undefined ? String(description).trim() : existing.description,
     };
 
@@ -579,6 +586,149 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
     q.set('id', `eq.${Number(id)}`);
     await requestRest('notifications', { method: 'DELETE', query: q });
     return existing;
+  }
+
+  // --- Deletion Requests ---
+  function mapDeletionRequest(row) {
+    if (!row) return null;
+    return {
+      id: Number(row.id),
+      notification_id: Number(row.notification_id),
+      requested_by_id: String(row.requested_by_id || ''),
+      requested_by_name: String(row.requested_by_name || ''),
+      requested_by_email: String(row.requested_by_email || ''),
+      reason: String(row.reason || ''),
+      status: String(row.status || 'pending'),
+      reviewed_by_id: row.reviewed_by_id || null,
+      reviewed_by_name: row.reviewed_by_name || null,
+      reviewed_at: row.reviewed_at || null,
+      created_at: row.created_at,
+      technician_id: Number(row.technician_id),
+      technician_name: String(row.technician_name || ''),
+      technician_role: row.technician_role || 'Técnico',
+      service_order_id: String(row.service_order_id || ''),
+      incident_date: row.incident_date || row.notification_date,
+      notification_date: row.notification_date,
+      severity: normalizeSeverity(row.severity) || 'moderado',
+      description: String(row.description || ''),
+    };
+  }
+
+  async function listDeletionRequests({ status = 'pending' } = {}) {
+    const q = new URLSearchParams();
+    q.set('select', '*');
+    q.set('order', 'created_at.desc,id.desc');
+    if (status && status !== 'all') {
+      q.set('status', `eq.${status}`);
+    }
+    const rows = await requestRest('vw_deletion_requests_detailed', { query: q });
+    return (rows || []).map(mapDeletionRequest);
+  }
+
+  async function getDeletionRequestById(id) {
+    const q = new URLSearchParams();
+    q.set('select', '*');
+    q.set('id', `eq.${Number(id)}`);
+    q.set('limit', '1');
+    const rows = await requestRest('vw_deletion_requests_detailed', { query: q });
+    if (!rows || !rows.length) return null;
+    return mapDeletionRequest(rows[0]);
+  }
+
+  async function createDeletionRequest({
+    notification_id,
+    requested_by_id,
+    requested_by_name,
+    requested_by_email,
+    reason,
+  }) {
+    const notif = await getNotificationById(Number(notification_id));
+    if (!notif) return { error: 'NOT_FOUND' };
+
+    const checkQ = new URLSearchParams();
+    checkQ.set('select', 'id');
+    checkQ.set('notification_id', `eq.${Number(notification_id)}`);
+    checkQ.set('status', 'eq.pending');
+    checkQ.set('limit', '1');
+    const existingPending = await requestRest('deletion_requests', { query: checkQ });
+    if (existingPending && existingPending.length > 0) {
+      return { error: 'ALREADY_PENDING' };
+    }
+
+    try {
+      const rows = await requestRest('deletion_requests', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: {
+          notification_id: Number(notification_id),
+          requested_by_id: String(requested_by_id || ''),
+          requested_by_name: String(requested_by_name || '').trim(),
+          requested_by_email: String(requested_by_email || '').trim(),
+          reason: String(reason || '').trim(),
+          status: 'pending',
+        },
+      });
+      const created = rows[0];
+      return { data: await getDeletionRequestById(created.id) };
+    } catch (err) {
+      if (err && err.status === 409) {
+        return { error: 'ALREADY_PENDING' };
+      }
+      throw err;
+    }
+  }
+
+  async function approveDeletionRequest(id, { reviewed_by_id = null, reviewed_by_name = null } = {}) {
+    const reqRow = await getDeletionRequestById(id);
+    if (!reqRow) return { error: 'NOT_FOUND' };
+    if (reqRow.status !== 'pending') return { error: 'ALREADY_REVIEWED' };
+
+    const q = new URLSearchParams();
+    q.set('id', `eq.${Number(id)}`);
+    await requestRest('deletion_requests', {
+      method: 'PATCH',
+      query: q,
+      body: {
+        status: 'approved',
+        reviewed_by_id: reviewed_by_id ? String(reviewed_by_id) : null,
+        reviewed_by_name: reviewed_by_name ? String(reviewed_by_name).trim() : null,
+        reviewed_at: new Date().toISOString(),
+      },
+    });
+
+    const deletedNotification = await deleteNotification(reqRow.notification_id);
+    return {
+      data: {
+        request: {
+          ...reqRow,
+          status: 'approved',
+          reviewed_by_id: reviewed_by_id ? String(reviewed_by_id) : null,
+          reviewed_by_name: reviewed_by_name ? String(reviewed_by_name).trim() : null,
+        },
+        deleted_notification: deletedNotification,
+      },
+    };
+  }
+
+  async function rejectDeletionRequest(id, { reviewed_by_id = null, reviewed_by_name = null } = {}) {
+    const reqRow = await getDeletionRequestById(id);
+    if (!reqRow) return { error: 'NOT_FOUND' };
+    if (reqRow.status !== 'pending') return { error: 'ALREADY_REVIEWED' };
+
+    const q = new URLSearchParams();
+    q.set('id', `eq.${Number(id)}`);
+    await requestRest('deletion_requests', {
+      method: 'PATCH',
+      query: q,
+      body: {
+        status: 'rejected',
+        reviewed_by_id: reviewed_by_id ? String(reviewed_by_id) : null,
+        reviewed_by_name: reviewed_by_name ? String(reviewed_by_name).trim() : null,
+        reviewed_at: new Date().toISOString(),
+      },
+    });
+
+    return { data: await getDeletionRequestById(id) };
   }
 
   async function getDashboardSummary() {
@@ -652,6 +802,11 @@ function createSupabaseStore({ url, secretKey, publishableKey = '', sessionSecre
     createNotification,
     updateNotification,
     deleteNotification,
+    listDeletionRequests,
+    getDeletionRequestById,
+    createDeletionRequest,
+    approveDeletionRequest,
+    rejectDeletionRequest,
     getDashboardSummary,
     close,
   };

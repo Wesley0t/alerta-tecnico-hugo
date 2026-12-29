@@ -426,3 +426,347 @@ test('RBAC: normal user cannot edit/delete technicians or delete notifications; 
   );
   assert.equal(adminEditTech.status, 200);
 });
+
+test('Google Sheets Webhook Sync: auto-syncs create, edit, delete, and manual full_sync', async (t) => {
+  const receivedPayloads = [];
+  const mockWebhook = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}');
+      receivedPayloads.push(parsed);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, action: parsed.action }));
+    });
+  });
+
+  await new Promise((resolve) => mockWebhook.listen(0, '127.0.0.1', resolve));
+  t.after(() => mockWebhook.close());
+  const webhookUrl = `http://127.0.0.1:${mockWebhook.address().port}/exec`;
+
+  const { server, baseUrl } = await startTestServer({
+    dbPath: ':memory:',
+    googleSheetsConfig: {
+      webhookUrl,
+      webhookSecret: 'laser-secret-123',
+    },
+  });
+  t.after(() => server.close());
+
+  const json = (cookie, body, method = 'POST') => ({
+    method,
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify(body),
+  });
+
+  const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Hugo', email: 'hugo@laser.com.br', password: 'password123' }),
+  });
+  const adminCookie = extractCookie(setupRes);
+
+  const { technician } = await (
+    await fetch(`${baseUrl}/api/technicians`, json(adminCookie, { name: 'João Fibra', role: 'Técnico' }))
+  ).json();
+
+  // 1. Creating a notification triggers upsert_notification with BR dates & secret
+  const createRes = await fetch(
+    `${baseUrl}/api/notifications`,
+    json(adminCookie, {
+      technician_id: technician.id,
+      service_order_id: 'OS-9001',
+      incident_date: '2026-12-22',
+      notification_date: '2026-12-23',
+      description: 'Cabo drop sem identificação.',
+    })
+  );
+  assert.equal(createRes.status, 201);
+  const createdBody = await createRes.json();
+  assert.equal(createdBody.sheets_sync.synced, true);
+
+  const upsertEvent = receivedPayloads.find((p) => p.action === 'upsert_notification');
+  assert.ok(upsertEvent);
+  assert.equal(upsertEvent.secret, 'laser-secret-123');
+  assert.equal(upsertEvent.notification.service_order_id, 'OS-9001');
+  assert.equal(upsertEvent.notification.incident_date_br, '22/12/2026');
+  assert.equal(upsertEvent.notification.notification_date_br, '23/12/2026');
+  assert.equal(upsertEvent.technicians.length, 1);
+
+  // 2. Manual full sync endpoint works for Admin
+  const syncRes = await fetch(`${baseUrl}/api/admin/google-sheets/sync`, {
+    method: 'POST',
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(syncRes.status, 200);
+  const syncBody = await syncRes.json();
+  assert.equal(syncBody.notifications_synced, 1);
+  assert.equal(syncBody.technicians_synced, 1);
+
+  const fullSyncEvent = receivedPayloads.find((p) => p.action === 'full_sync');
+  assert.ok(fullSyncEvent);
+  assert.equal(fullSyncEvent.notifications.length, 1);
+
+  // 3. Status endpoint reports configured=true and last_sync_at
+  const statusRes = await fetch(`${baseUrl}/api/admin/google-sheets/status`, {
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(statusRes.status, 200);
+  const statusBody = await statusRes.json();
+  assert.equal(statusBody.configured, true);
+  assert.ok(statusBody.last_sync_at);
+
+  // 4. Deleting a notification triggers full_sync with 0 remaining alerts
+  const delRes = await fetch(`${baseUrl}/api/notifications/${createdBody.notification.id}`, {
+    method: 'DELETE',
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(delRes.status, 200);
+  const lastPayload = receivedPayloads[receivedPayloads.length - 1];
+  assert.equal(lastPayload.action, 'full_sync');
+  assert.equal(lastPayload.notifications.length, 0);
+});
+
+test('Notification severity: moderado/grave validation, default, update, and CSV export', async (t) => {
+  const { server, baseUrl } = await startTestServer({ dbPath: ':memory:' });
+  t.after(() => server.close());
+
+  const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Admin Severity',
+      email: 'sev@isp.com.br',
+      password: 'password123',
+    }),
+  });
+  assert.equal(setupRes.status, 201);
+  const adminCookie = extractCookie(setupRes);
+
+  const techRes = await fetch(`${baseUrl}/api/technicians`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ name: 'Lucas Campo', role: 'Técnico' }),
+  });
+  const { technician } = await techRes.json();
+
+  // 1. Default severity is 'moderado' when omitted
+  const defaultRes = await fetch(`${baseUrl}/api/notifications`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({
+      technician_id: technician.id,
+      service_order_id: 'OS-MOD-1',
+      incident_date: '2026-12-20',
+      notification_date: '2026-12-20',
+      description: 'Desvio operacional leve na instalação.',
+    }),
+  });
+  assert.equal(defaultRes.status, 201);
+  const { notification: n1 } = await defaultRes.json();
+  assert.equal(n1.severity, 'moderado');
+
+  // 2. Explicit 'grave' severity is persisted
+  const graveRes = await fetch(`${baseUrl}/api/notifications`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({
+      technician_id: technician.id,
+      service_order_id: 'OS-GRV-2',
+      incident_date: '2026-12-21',
+      notification_date: '2026-12-21',
+      severity: 'grave',
+      description: 'Atendimento sem EPI obrigatório em poste.',
+    }),
+  });
+  assert.equal(graveRes.status, 201);
+  const { notification: n2 } = await graveRes.json();
+  assert.equal(n2.severity, 'grave');
+
+  // 3. Invalid severity is rejected with 400
+  const invalidRes = await fetch(`${baseUrl}/api/notifications`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({
+      technician_id: technician.id,
+      service_order_id: 'OS-BAD-3',
+      incident_date: '2026-12-21',
+      notification_date: '2026-12-21',
+      severity: 'critico',
+      description: 'Valor inválido de gravidade.',
+    }),
+  });
+  assert.equal(invalidRes.status, 400);
+
+  // 4. Severity can be updated via PUT
+  const updateRes = await fetch(`${baseUrl}/api/notifications/${n1.id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ severity: 'grave' }),
+  });
+  assert.equal(updateRes.status, 200);
+  const { notification: n1Updated } = await updateRes.json();
+  assert.equal(n1Updated.severity, 'grave');
+
+  // 5. CSV export includes Gravidade column and values
+  const csvRes = await fetch(`${baseUrl}/api/notifications/export`, {
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(csvRes.status, 200);
+  const csvText = await csvRes.text();
+  assert.ok(csvText.includes('Gravidade'));
+  assert.ok(csvText.includes('Grave'));
+});
+
+test('Deletion requests: operator requests deletion, admin reviews (reject & approve), RBAC enforced', async (t) => {
+  const { server, baseUrl } = await startTestServer({ dbPath: ':memory:' });
+  t.after(() => server.close());
+
+  // 1. Setup Admin + Operator + Technician
+  const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Admin Chefe',
+      email: 'admin-del@isp.com.br',
+      password: 'password123',
+    }),
+  });
+  assert.equal(setupRes.status, 201);
+  const adminCookie = extractCookie(setupRes);
+
+  const opCreateRes = await fetch(`${baseUrl}/api/admin/users`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({
+      name: 'Maria Operadora',
+      email: 'operadora@isp.com.br',
+      password: 'password123',
+      role: 'user',
+    }),
+  });
+  assert.equal(opCreateRes.status, 201);
+
+  const opLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'operadora@isp.com.br', password: 'password123' }),
+  });
+  assert.equal(opLoginRes.status, 200);
+  const opCookie = extractCookie(opLoginRes);
+
+  const techRes = await fetch(`${baseUrl}/api/technicians`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ name: 'Pedro Campo', role: 'Técnico' }),
+  });
+  const { technician } = await techRes.json();
+
+  // 2. Operator creates a notification by mistake
+  const notifRes = await fetch(`${baseUrl}/api/notifications`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: opCookie },
+    body: JSON.stringify({
+      technician_id: technician.id,
+      service_order_id: 'OS-ERR-99',
+      incident_date: '2026-12-22',
+      notification_date: '2026-12-22',
+      severity: 'moderado',
+      description: 'Notificação lançada para o técnico errado.',
+    }),
+  });
+  assert.equal(notifRes.status, 201);
+  const { notification } = await notifRes.json();
+  assert.equal(notification.has_pending_deletion_request, false);
+
+  // 3. Short reason is rejected with 400
+  const shortReasonRes = await fetch(`${baseUrl}/api/notifications/${notification.id}/deletion-request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: opCookie },
+    body: JSON.stringify({ reason: 'erro' }),
+  });
+  assert.equal(shortReasonRes.status, 400);
+
+  // 4. Operator submits a valid deletion request
+  const reqRes = await fetch(`${baseUrl}/api/notifications/${notification.id}/deletion-request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: opCookie },
+    body: JSON.stringify({ reason: 'Lancei para o técnico errado por engano.' }),
+  });
+  assert.equal(reqRes.status, 201);
+  const { deletion_request: req1 } = await reqRes.json();
+  assert.equal(req1.status, 'pending');
+  assert.equal(req1.requested_by_email, 'operadora@isp.com.br');
+  assert.equal(req1.service_order_id, 'OS-ERR-99');
+
+  // 5. Duplicate pending request is rejected with 409
+  const dupRes = await fetch(`${baseUrl}/api/notifications/${notification.id}/deletion-request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: opCookie },
+    body: JSON.stringify({ reason: 'Tentativa duplicada de exclusão.' }),
+  });
+  assert.equal(dupRes.status, 409);
+
+  // 6. Notification now shows has_pending_deletion_request = true
+  const checkNotifRes = await fetch(`${baseUrl}/api/notifications/${notification.id}`, {
+    headers: { Cookie: opCookie },
+  });
+  const checkNotifBody = await checkNotifRes.json();
+  assert.equal(checkNotifBody.notification.has_pending_deletion_request, true);
+
+  // 7. Operator cannot list, approve, or reject deletion requests (403)
+  const opListRes = await fetch(`${baseUrl}/api/admin/deletion-requests`, {
+    headers: { Cookie: opCookie },
+  });
+  assert.equal(opListRes.status, 403);
+  const opApproveRes = await fetch(`${baseUrl}/api/admin/deletion-requests/${req1.id}/approve`, {
+    method: 'POST',
+    headers: { Cookie: opCookie },
+  });
+  assert.equal(opApproveRes.status, 403);
+
+  // 8. Admin lists pending deletion requests
+  const adminListRes = await fetch(`${baseUrl}/api/admin/deletion-requests?status=pending`, {
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(adminListRes.status, 200);
+  const adminListBody = await adminListRes.json();
+  assert.equal(adminListBody.deletion_requests.length, 1);
+  assert.equal(adminListBody.deletion_requests[0].id, req1.id);
+
+  // 9. Admin rejects request -> notification remains intact
+  const rejectRes = await fetch(`${baseUrl}/api/admin/deletion-requests/${req1.id}/reject`, {
+    method: 'POST',
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(rejectRes.status, 200);
+  const afterRejectNotif = await (
+    await fetch(`${baseUrl}/api/notifications/${notification.id}`, { headers: { Cookie: adminCookie } })
+  ).json();
+  assert.equal(afterRejectNotif.notification.id, notification.id);
+  assert.equal(afterRejectNotif.notification.has_pending_deletion_request, false);
+
+  // 10. Operator submits a second request and Admin approves -> notification is deleted
+  const req2Res = await fetch(`${baseUrl}/api/notifications/${notification.id}/deletion-request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: opCookie },
+    body: JSON.stringify({ reason: 'Confirmado com supervisor: técnico incorreto.' }),
+  });
+  assert.equal(req2Res.status, 201);
+  const { deletion_request: req2 } = await req2Res.json();
+
+  const approveRes = await fetch(`${baseUrl}/api/admin/deletion-requests/${req2.id}/approve`, {
+    method: 'POST',
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(approveRes.status, 200);
+  const approveBody = await approveRes.json();
+  assert.equal(approveBody.approved, true);
+  assert.equal(approveBody.deleted_notification.id, notification.id);
+
+  // Notification no longer exists
+  const goneRes = await fetch(`${baseUrl}/api/notifications/${notification.id}`, {
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(goneRes.status, 404);
+});

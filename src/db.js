@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
-const { VALID_ROLES, VALID_USER_ROLES, normalizeRole, normalizeUserRole } = require('./roles');
+const { VALID_ROLES, VALID_USER_ROLES, normalizeRole, normalizeUserRole, normalizeSeverity } = require('./roles');
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -50,6 +50,7 @@ function createDatabase(dbPath) {
       service_order_id TEXT NOT NULL,
       incident_date TEXT NOT NULL,
       notification_date TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'moderado',
       description TEXT NOT NULL,
       created_by_id TEXT,
       created_by_name TEXT,
@@ -76,12 +77,32 @@ function createDatabase(dbPath) {
       FOREIGN KEY (user_id) REFERENCES app_users(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS deletion_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      notification_id INTEGER NOT NULL,
+      requested_by_id TEXT NOT NULL,
+      requested_by_name TEXT NOT NULL,
+      requested_by_email TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reviewed_by_id TEXT,
+      reviewed_by_name TEXT,
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_notifications_technician_id
       ON notifications(technician_id);
     CREATE INDEX IF NOT EXISTS idx_notifications_date
       ON notifications(notification_date DESC);
     CREATE INDEX IF NOT EXISTS idx_notifications_os_id
       ON notifications(service_order_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_deletion_requests_unique_pending
+      ON deletion_requests(notification_id)
+      WHERE status = 'pending';
+    CREATE INDEX IF NOT EXISTS idx_deletion_requests_status_created
+      ON deletion_requests(status, created_at DESC);
   `);
 
   // Safe migrations for existing SQLite files
@@ -98,6 +119,9 @@ function createDatabase(dbPath) {
     db.exec('ALTER TABLE notifications ADD COLUMN created_by_id TEXT;');
     db.exec('ALTER TABLE notifications ADD COLUMN created_by_name TEXT;');
     db.exec('ALTER TABLE notifications ADD COLUMN created_by_email TEXT;');
+  }
+  if (!notifCols.some((c) => c.name === 'severity')) {
+    db.exec("ALTER TABLE notifications ADD COLUMN severity TEXT NOT NULL DEFAULT 'moderado';");
   }
 
   // --- Auth & Users (SQLite local implementation) ---
@@ -344,8 +368,10 @@ function createDatabase(dbPath) {
 
     if (search.trim()) {
       const like = `%${search.trim()}%`;
-      conditions.push('(t.name LIKE ? OR t.role LIKE ? OR n.service_order_id LIKE ? OR n.description LIKE ?)');
-      params.push(like, like, like, like);
+      conditions.push(
+        '(t.name LIKE ? OR t.role LIKE ? OR n.service_order_id LIKE ? OR n.severity LIKE ? OR n.description LIKE ?)'
+      );
+      params.push(like, like, like, like, like);
     }
 
     if (dateFrom.trim()) {
@@ -370,6 +396,7 @@ function createDatabase(dbPath) {
         n.service_order_id,
         COALESCE(n.incident_date, n.notification_date) AS incident_date,
         n.notification_date,
+        COALESCE(n.severity, 'moderado') AS severity,
         n.description,
         n.created_by_id,
         n.created_by_name,
@@ -389,7 +416,13 @@ function createDatabase(dbPath) {
           SELECT COUNT(*)
           FROM notifications n3
           WHERE n3.technician_id = n.technician_id
-        ) AS technician_total_alerts
+        ) AS technician_total_alerts,
+        EXISTS (
+          SELECT 1
+          FROM deletion_requests dr
+          WHERE dr.notification_id = n.id
+            AND dr.status = 'pending'
+        ) AS has_pending_deletion_request
       FROM notifications n
       INNER JOIN technicians t ON t.id = n.technician_id
       ${whereClause}
@@ -400,6 +433,8 @@ function createDatabase(dbPath) {
       ...row,
       technician_role: row.technician_role || 'Técnico',
       technician_active: Boolean(row.technician_active),
+      severity: normalizeSeverity(row.severity) || 'moderado',
+      has_pending_deletion_request: Boolean(row.has_pending_deletion_request),
       alert_sequence: Number(row.alert_sequence || 0),
       technician_total_alerts: Number(row.technician_total_alerts || 0),
     }));
@@ -416,6 +451,7 @@ function createDatabase(dbPath) {
         n.service_order_id,
         COALESCE(n.incident_date, n.notification_date) AS incident_date,
         n.notification_date,
+        COALESCE(n.severity, 'moderado') AS severity,
         n.description,
         n.created_by_id,
         n.created_by_name,
@@ -435,7 +471,13 @@ function createDatabase(dbPath) {
           SELECT COUNT(*)
           FROM notifications n3
           WHERE n3.technician_id = n.technician_id
-        ) AS technician_total_alerts
+        ) AS technician_total_alerts,
+        EXISTS (
+          SELECT 1
+          FROM deletion_requests dr
+          WHERE dr.notification_id = n.id
+            AND dr.status = 'pending'
+        ) AS has_pending_deletion_request
       FROM notifications n
       INNER JOIN technicians t ON t.id = n.technician_id
       WHERE n.id = ?
@@ -447,6 +489,8 @@ function createDatabase(dbPath) {
       ...row,
       technician_role: row.technician_role || 'Técnico',
       technician_active: Boolean(row.technician_active),
+      severity: normalizeSeverity(row.severity) || 'moderado',
+      has_pending_deletion_request: Boolean(row.has_pending_deletion_request),
       alert_sequence: Number(row.alert_sequence || 0),
       technician_total_alerts: Number(row.technician_total_alerts || 0),
     };
@@ -457,6 +501,7 @@ function createDatabase(dbPath) {
     service_order_id,
     incident_date,
     notification_date,
+    severity = 'moderado',
     description,
     created_by_id = null,
     created_by_name = null,
@@ -467,19 +512,21 @@ function createDatabase(dbPath) {
 
     const safeNotificationDate = String(notification_date).trim();
     const safeIncidentDate = String(incident_date || safeNotificationDate).trim();
+    const safeSeverity = normalizeSeverity(severity) || 'moderado';
 
     const stmt = db.prepare(`
       INSERT INTO notifications (
-        technician_id, service_order_id, incident_date, notification_date, description,
+        technician_id, service_order_id, incident_date, notification_date, severity, description,
         created_by_id, created_by_name, created_by_email
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const result = stmt.run(
       Number(technician_id),
       String(service_order_id).trim(),
       safeIncidentDate,
       safeNotificationDate,
+      safeSeverity,
       String(description).trim(),
       created_by_id ? String(created_by_id) : null,
       created_by_name ? String(created_by_name).trim() : null,
@@ -490,7 +537,7 @@ function createDatabase(dbPath) {
 
   function updateNotification(
     id,
-    { technician_id, service_order_id, incident_date, notification_date, description }
+    { technician_id, service_order_id, incident_date, notification_date, severity, description }
   ) {
     const existing = getNotificationById(id);
     if (!existing) return { error: 'NOT_FOUND' };
@@ -505,6 +552,8 @@ function createDatabase(dbPath) {
       incident_date !== undefined ? String(incident_date).trim() : existing.incident_date;
     const nextNotifDate =
       notification_date !== undefined ? String(notification_date).trim() : existing.notification_date;
+    const nextSeverity =
+      severity !== undefined ? normalizeSeverity(severity) || existing.severity : existing.severity;
     const nextDesc =
       description !== undefined ? String(description).trim() : existing.description;
 
@@ -514,11 +563,12 @@ function createDatabase(dbPath) {
           service_order_id = ?,
           incident_date = ?,
           notification_date = ?,
+          severity = ?,
           description = ?,
           updated_at = datetime('now')
       WHERE id = ?
     `);
-    stmt.run(nextTechId, nextOsId, nextIncidentDate, nextNotifDate, nextDesc, id);
+    stmt.run(nextTechId, nextOsId, nextIncidentDate, nextNotifDate, nextSeverity, nextDesc, id);
     return { data: getNotificationById(id) };
   }
 
@@ -527,6 +577,161 @@ function createDatabase(dbPath) {
     if (!existing) return null;
     db.prepare('DELETE FROM notifications WHERE id = ?').run(id);
     return existing;
+  }
+
+  // --- Deletion Requests ---
+  function mapDeletionRequest(row) {
+    if (!row) return null;
+    return {
+      id: Number(row.id),
+      notification_id: Number(row.notification_id),
+      requested_by_id: String(row.requested_by_id || ''),
+      requested_by_name: String(row.requested_by_name || ''),
+      requested_by_email: String(row.requested_by_email || ''),
+      reason: String(row.reason || ''),
+      status: String(row.status || 'pending'),
+      reviewed_by_id: row.reviewed_by_id || null,
+      reviewed_by_name: row.reviewed_by_name || null,
+      reviewed_at: row.reviewed_at || null,
+      created_at: row.created_at,
+      technician_id: Number(row.technician_id),
+      technician_name: String(row.technician_name || ''),
+      technician_role: row.technician_role || 'Técnico',
+      service_order_id: String(row.service_order_id || ''),
+      incident_date: row.incident_date || row.notification_date,
+      notification_date: row.notification_date,
+      severity: normalizeSeverity(row.severity) || 'moderado',
+      description: String(row.description || ''),
+    };
+  }
+
+  function listDeletionRequests({ status = 'pending' } = {}) {
+    const conditions = [];
+    const params = [];
+    if (status && status !== 'all') {
+      conditions.push('dr.status = ?');
+      params.push(status);
+    }
+    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const rows = db
+      .prepare(`
+        SELECT
+          dr.*,
+          n.technician_id,
+          t.name AS technician_name,
+          t.role AS technician_role,
+          n.service_order_id,
+          COALESCE(n.incident_date, n.notification_date) AS incident_date,
+          n.notification_date,
+          COALESCE(n.severity, 'moderado') AS severity,
+          n.description
+        FROM deletion_requests dr
+        INNER JOIN notifications n ON n.id = dr.notification_id
+        INNER JOIN technicians t ON t.id = n.technician_id
+        ${whereClause}
+        ORDER BY dr.created_at DESC, dr.id DESC
+      `)
+      .all(...params);
+    return rows.map(mapDeletionRequest);
+  }
+
+  function getDeletionRequestById(id) {
+    const row = db
+      .prepare(`
+        SELECT
+          dr.*,
+          n.technician_id,
+          t.name AS technician_name,
+          t.role AS technician_role,
+          n.service_order_id,
+          COALESCE(n.incident_date, n.notification_date) AS incident_date,
+          n.notification_date,
+          COALESCE(n.severity, 'moderado') AS severity,
+          n.description
+        FROM deletion_requests dr
+        INNER JOIN notifications n ON n.id = dr.notification_id
+        INNER JOIN technicians t ON t.id = n.technician_id
+        WHERE dr.id = ?
+      `)
+      .get(Number(id));
+    return mapDeletionRequest(row);
+  }
+
+  function createDeletionRequest({
+    notification_id,
+    requested_by_id,
+    requested_by_name,
+    requested_by_email,
+    reason,
+  }) {
+    const notif = getNotificationById(Number(notification_id));
+    if (!notif) return { error: 'NOT_FOUND' };
+
+    const pending = db
+      .prepare("SELECT id FROM deletion_requests WHERE notification_id = ? AND status = 'pending'")
+      .get(Number(notification_id));
+    if (pending) return { error: 'ALREADY_PENDING' };
+
+    const result = db
+      .prepare(`
+        INSERT INTO deletion_requests (
+          notification_id, requested_by_id, requested_by_name, requested_by_email, reason, status
+        )
+        VALUES (?, ?, ?, ?, ?, 'pending')
+      `)
+      .run(
+        Number(notification_id),
+        String(requested_by_id || ''),
+        String(requested_by_name || '').trim(),
+        String(requested_by_email || '').trim(),
+        String(reason || '').trim()
+      );
+    return { data: getDeletionRequestById(Number(result.lastInsertRowid)) };
+  }
+
+  function approveDeletionRequest(id, { reviewed_by_id = null, reviewed_by_name = null } = {}) {
+    const reqRow = getDeletionRequestById(id);
+    if (!reqRow) return { error: 'NOT_FOUND' };
+    if (reqRow.status !== 'pending') return { error: 'ALREADY_REVIEWED' };
+
+    db.prepare(`
+      UPDATE deletion_requests
+      SET status = 'approved',
+          reviewed_by_id = ?,
+          reviewed_by_name = ?,
+          reviewed_at = datetime('now')
+      WHERE id = ?
+    `).run(reviewed_by_id ? String(reviewed_by_id) : null, reviewed_by_name ? String(reviewed_by_name).trim() : null, Number(id));
+
+    const deletedNotification = deleteNotification(reqRow.notification_id);
+    return {
+      data: {
+        request: {
+          ...reqRow,
+          status: 'approved',
+          reviewed_by_id: reviewed_by_id ? String(reviewed_by_id) : null,
+          reviewed_by_name: reviewed_by_name ? String(reviewed_by_name).trim() : null,
+        },
+        deleted_notification: deletedNotification,
+      },
+    };
+  }
+
+  function rejectDeletionRequest(id, { reviewed_by_id = null, reviewed_by_name = null } = {}) {
+    const reqRow = getDeletionRequestById(id);
+    if (!reqRow) return { error: 'NOT_FOUND' };
+    if (reqRow.status !== 'pending') return { error: 'ALREADY_REVIEWED' };
+
+    db.prepare(`
+      UPDATE deletion_requests
+      SET status = 'rejected',
+          reviewed_by_id = ?,
+          reviewed_by_name = ?,
+          reviewed_at = datetime('now')
+      WHERE id = ?
+    `).run(reviewed_by_id ? String(reviewed_by_id) : null, reviewed_by_name ? String(reviewed_by_name).trim() : null, Number(id));
+
+    return { data: getDeletionRequestById(id) };
   }
 
   function getDashboardSummary() {
@@ -603,6 +808,11 @@ function createDatabase(dbPath) {
     createNotification,
     updateNotification,
     deleteNotification,
+    listDeletionRequests,
+    getDeletionRequestById,
+    createDeletionRequest,
+    approveDeletionRequest,
+    rejectDeletionRequest,
     getDashboardSummary,
     close,
   };

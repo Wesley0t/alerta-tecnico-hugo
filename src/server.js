@@ -5,6 +5,7 @@ const { loadEnv } = require('./env');
 const { createDatabase } = require('./db');
 const { createSupabaseStore } = require('./supabaseStore');
 const { createApiHandler } = require('./router');
+const { createGoogleSheetsSync } = require('./googleSheetsSync');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
@@ -46,9 +47,10 @@ function resolveStore({ dbPath, supabaseConfig } = {}) {
   return createDatabase();
 }
 
-function createAppServer({ dbPath, supabaseConfig } = {}) {
+function createAppServer({ dbPath, supabaseConfig, googleSheetsConfig } = {}) {
   const store = resolveStore({ dbPath, supabaseConfig });
-  const handleApi = createApiHandler(store);
+  const sheetsSync = createGoogleSheetsSync(googleSheetsConfig);
+  const handleApi = createApiHandler(store, { sheetsSync });
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);

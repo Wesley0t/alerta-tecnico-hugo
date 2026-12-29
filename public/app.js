@@ -18,6 +18,8 @@
     notifications: [],
     recentNotifications: [],
     adminUsers: [],
+    deletionRequests: [],
+    sheetsStatus: null,
     activeRequests: 0,
     theme: 'light',
     deferredInstallPrompt: null,
@@ -27,6 +29,7 @@
     chartSeries: 'all',
     chartBuckets: [],
     dashTeamFilter: 'all',
+    dashTeamExpanded: false,
     techCatFilter: 'all',
     filters: {
       notifSearch: '',
@@ -86,6 +89,8 @@
       '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>',
     eye:
       '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+    flag:
+      '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>',
   };
 
   function applyTheme(theme) {
@@ -342,6 +347,28 @@
     return '<span class="role-pill role-user-badge">Operador</span>';
   }
 
+  function severityLabelText(severity) {
+    return String(severity || '').toLowerCase() === 'grave' ? 'Grave' : 'Moderado';
+  }
+
+  function severityBadgeHtml(severity) {
+    const isGrave = String(severity || '').toLowerCase() === 'grave';
+    const cls = isGrave ? 'severity-grave' : 'severity-moderado';
+    const label = isGrave ? 'Grave' : 'Moderado';
+    return `<span class="severity-badge ${cls}"><span class="severity-dot"></span>${label}</span>`;
+  }
+
+  function getSelectedNotificationSeverity() {
+    const checked = document.querySelector('input[name="notif-severity"]:checked');
+    return checked && checked.value === 'grave' ? 'grave' : 'moderado';
+  }
+
+  function setSelectedNotificationSeverity(severity) {
+    const val = String(severity || '').toLowerCase() === 'grave' ? 'grave' : 'moderado';
+    const input = document.getElementById(`notif-severity-${val}`);
+    if (input) input.checked = true;
+  }
+
   function showToast(message, isError = false) {
     const container = document.getElementById('toast-container');
     const el = document.createElement('div');
@@ -379,6 +406,7 @@
     return [
       `NOTIFICAÇÃO DE CAMPO (${notif.alert_sequence}º alerta)`,
       `${notif.technician_role || 'Técnico'}: ${notif.technician_name}`,
+      `Gravidade: ${severityLabelText(notif.severity)}`,
       `Ordem de Serviço: ${notif.service_order_id}`,
       `Data do Ocorrido: ${formatDateBR(notif.incident_date || notif.notification_date)}`,
       `Data da Notificação: ${formatDateBR(notif.notification_date)}`,
@@ -588,6 +616,208 @@
     }
   }
 
+  // --- Auth Neon-Blue Microparticles Engine (runs ONLY while Login Screen is visible) ---
+  const authParticles = {
+    rafId: null,
+    running: false,
+    initialized: false,
+    width: 0,
+    height: 0,
+    dpr: 1,
+    nodes: [],
+    pointer: { x: -9999, y: -9999, active: false },
+  };
+
+  function seedAuthParticleNodes(w, h) {
+    const area = w * h;
+    const count = Math.max(60, Math.min(125, Math.round(area / 11000)));
+    const palette = [
+      { r: 0, g: 229, b: 255 },   // Electric Neon Cyan-Blue
+      { r: 56, g: 189, b: 248 },  // Sky Neon Blue
+      { r: 59, g: 130, b: 246 },  // Signal Cobalt
+      { r: 125, g: 211, b: 252 }, // Soft Ice Highlight
+    ];
+
+    authParticles.nodes = Array.from({ length: count }, (_, idx) => {
+      const col = palette[idx % palette.length];
+      const isBrightNode = idx % 4 === 0;
+      return {
+        x: Math.random() * w,
+        y: Math.random() * h,
+        vx: (Math.random() - 0.5) * 0.45,
+        vy: (Math.random() - 0.5) * 0.45 - 0.06,
+        radius: isBrightNode ? 1.9 + Math.random() * 1.2 : 0.9 + Math.random() * 1.15,
+        alpha: isBrightNode ? 0.8 + Math.random() * 0.2 : 0.36 + Math.random() * 0.44,
+        pulseSpeed: 0.014 + Math.random() * 0.024,
+        pulsePhase: Math.random() * Math.PI * 2,
+        glow: isBrightNode,
+        color: col,
+      };
+    });
+  }
+
+  function resizeAuthParticlesCanvas() {
+    const canvas = document.getElementById('auth-particles-canvas');
+    if (!canvas) return;
+    const w = window.innerWidth || 1280;
+    const h = window.innerHeight || 800;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    authParticles.width = w;
+    authParticles.height = h;
+    authParticles.dpr = dpr;
+
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    seedAuthParticleNodes(w, h);
+  }
+
+  function drawAuthParticlesFrame(animate = true) {
+    const canvas = document.getElementById('auth-particles-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const { width: w, height: h, dpr, nodes, pointer } = authParticles;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const linkDist = 128;
+    const linkDistSq = linkDist * linkDist;
+    const ptrDist = 165;
+    const ptrDistSq = ptrDist * ptrDist;
+
+    // Update positions & draw subtle optical network links
+    for (let i = 0; i < nodes.length; i++) {
+      const p = nodes[i];
+      if (animate) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.pulsePhase += p.pulseSpeed;
+
+        if (p.x < -12) p.x = w + 12;
+        else if (p.x > w + 12) p.x = -12;
+        if (p.y < -12) p.y = h + 12;
+        else if (p.y > h + 12) p.y = -12;
+      }
+
+      for (let j = i + 1; j < nodes.length; j++) {
+        const q = nodes[j];
+        const dx = p.x - q.x;
+        const dy = p.y - q.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < linkDistSq) {
+          const ratio = 1 - Math.sqrt(dSq) / linkDist;
+          ctx.strokeStyle = `rgba(56, 189, 248, ${(ratio * 0.14).toFixed(3)})`;
+          ctx.lineWidth = 0.75;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(q.x, q.y);
+          ctx.stroke();
+        }
+      }
+
+      if (pointer.active) {
+        const pdx = pointer.x - p.x;
+        const pdy = pointer.y - p.y;
+        const pdSq = pdx * pdx + pdy * pdy;
+        if (pdSq < ptrDistSq) {
+          const pRatio = 1 - Math.sqrt(pdSq) / ptrDist;
+          ctx.strokeStyle = `rgba(0, 229, 255, ${(pRatio * 0.26).toFixed(3)})`;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(pointer.x, pointer.y);
+          ctx.stroke();
+          if (animate) {
+            p.x += pdx * 0.003;
+            p.y += pdy * 0.003;
+          }
+        }
+      }
+    }
+
+    // Draw glowing neon-blue microparticles
+    for (let i = 0; i < nodes.length; i++) {
+      const p = nodes[i];
+      const twinkle = 0.78 + 0.22 * Math.sin(p.pulsePhase);
+      const a = Math.min(1, p.alpha * twinkle);
+      const { r, g, b } = p.color;
+
+      if (p.glow) {
+        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.radius * 5.2);
+        grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${(a * 0.48).toFixed(3)})`);
+        grad.addColorStop(0.45, `rgba(14, 165, 233, ${(a * 0.16).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(14, 165, 233, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * 5.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function stepAuthParticles() {
+    if (!authParticles.running) return;
+    if (!document.hidden) {
+      drawAuthParticlesFrame(true);
+    }
+    authParticles.rafId = window.requestAnimationFrame(stepAuthParticles);
+  }
+
+  function startAuthParticles() {
+    const screen = document.getElementById('auth-screen');
+    if (!screen || screen.hidden) return;
+
+    if (!authParticles.initialized) {
+      authParticles.initialized = true;
+      window.addEventListener('resize', () => {
+        if (!document.getElementById('auth-screen').hidden) {
+          resizeAuthParticlesCanvas();
+          if (!authParticles.running) drawAuthParticlesFrame(false);
+        }
+      });
+      screen.addEventListener('mousemove', (e) => {
+        authParticles.pointer.x = e.clientX;
+        authParticles.pointer.y = e.clientY;
+        authParticles.pointer.active = true;
+      });
+      screen.addEventListener('mouseleave', () => {
+        authParticles.pointer.active = false;
+      });
+    }
+
+    resizeAuthParticlesCanvas();
+
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      authParticles.running = false;
+      drawAuthParticlesFrame(false);
+      return;
+    }
+
+    if (!authParticles.running) {
+      authParticles.running = true;
+      authParticles.rafId = window.requestAnimationFrame(stepAuthParticles);
+    }
+  }
+
+  function stopAuthParticles() {
+    authParticles.running = false;
+    authParticles.pointer.active = false;
+    if (authParticles.rafId !== null) {
+      window.cancelAnimationFrame(authParticles.rafId);
+      authParticles.rafId = null;
+    }
+  }
+
   // --- Auth & Permissions UI ---
   function handleSessionExpired() {
     state.currentUser = null;
@@ -599,6 +829,7 @@
     document.getElementById('boot-loader').hidden = true;
     document.getElementById('app-shell').hidden = true;
     document.getElementById('auth-screen').hidden = false;
+    startAuthParticles();
 
     const setupForm = document.getElementById('form-setup-admin');
     const loginForm = document.getElementById('form-login');
@@ -607,12 +838,12 @@
     if (needsSetup) {
       setupForm.hidden = false;
       loginForm.hidden = true;
-      subtitle.textContent = 'Configuração inicial de administrador';
+      subtitle.textContent = 'Configuração inicial da conta de administrador';
       setTimeout(() => document.getElementById('setup-name').focus(), 50);
     } else {
       setupForm.hidden = true;
       loginForm.hidden = false;
-      subtitle.textContent = 'Operação de Campo ISP';
+      subtitle.textContent = 'Insira suas credenciais corporativas para continuar';
       setTimeout(() => document.getElementById('login-email').focus(), 50);
     }
   }
@@ -624,19 +855,22 @@
     if (bottomAdmin) bottomAdmin.hidden = !admin;
     document.getElementById('tech-restricted-hint').hidden = admin;
 
-    // Normal users cannot delete notifications or touch technician registry
+    // Normal users request deletion instead of deleting directly
     const menuDelete = document.querySelector('#action-menu-popover [data-menu-exec="delete"]');
-    if (menuDelete) {
-      menuDelete.hidden = !admin;
-      const divider = document.querySelector('#action-menu-popover .action-menu-divider');
-      if (divider) divider.hidden = !admin;
-    }
+    const menuReqDelete = document.querySelector('#action-menu-popover [data-menu-exec="request-delete"]');
+    const divider = document.querySelector('#action-menu-popover .action-menu-divider');
+    if (menuDelete) menuDelete.hidden = !admin;
+    if (menuReqDelete) menuReqDelete.hidden = admin;
+    if (divider) divider.hidden = false;
 
     const user = state.currentUser;
-    document.getElementById('current-user-name').textContent = user ? user.name : '—';
+    const currentUserNameEl = document.getElementById('current-user-name');
+    if (currentUserNameEl) currentUserNameEl.textContent = user ? user.name : '—';
     const rolePill = document.getElementById('current-user-role');
-    rolePill.textContent = admin ? 'Admin' : 'Operador';
-    rolePill.classList.toggle('is-admin', admin);
+    if (rolePill) {
+      rolePill.textContent = admin ? 'Admin' : 'Operador';
+      rolePill.classList.toggle('is-admin', admin);
+    }
 
     const initialsEl = document.getElementById('mobile-account-initials');
     if (initialsEl) initialsEl.textContent = user ? getInitials(user.name) : 'U';
@@ -678,6 +912,7 @@
   }
 
   async function enterApp(user) {
+    stopAuthParticles();
     state.currentUser = user;
     document.getElementById('boot-loader').hidden = true;
     document.getElementById('auth-screen').hidden = true;
@@ -821,9 +1056,10 @@
     }
     if (isAdmin()) {
       tasks.push(api('/api/admin/users'));
+      tasks.push(api('/api/admin/deletion-requests?status=pending').catch(() => ({ deletion_requests: [] })));
     }
 
-    const [dashData, allNotifData, filteredNotifData, usersData] = await Promise.all(tasks);
+    const [dashData, allNotifData, filteredNotifData, usersData, delReqData] = await Promise.all(tasks);
     state.summary = dashData.summary;
     state.technicians = dashData.technicians;
     state.recentNotifications = dashData.recent_notifications;
@@ -832,6 +1068,11 @@
 
     if (usersData) {
       state.adminUsers = usersData.users || [];
+    }
+    if (delReqData) {
+      state.deletionRequests = delReqData.deletion_requests || [];
+    } else if (!isAdmin()) {
+      state.deletionRequests = [];
     }
 
     const now = new Date();
@@ -885,9 +1126,81 @@
     if (showLoader) {
       renderLoadingBox(document.getElementById('admin-users-table-wrap'), 'Carregando contas...');
     }
-    const data = await api('/api/admin/users');
+    const [data, sheetsStatus, delReqData] = await Promise.all([
+      api('/api/admin/users'),
+      api('/api/admin/google-sheets/status').catch(() => null),
+      api('/api/admin/deletion-requests?status=pending').catch(() => ({ deletion_requests: [] })),
+    ]);
     state.adminUsers = data.users || [];
+    state.sheetsStatus = sheetsStatus;
+    state.deletionRequests = (delReqData && delReqData.deletion_requests) || [];
     renderAdminPanel();
+  }
+
+  function renderSheetsSyncCard() {
+    const pill = document.getElementById('sheets-status-pill');
+    const desc = document.getElementById('sheets-status-desc');
+    const errBox = document.getElementById('sheets-sync-error');
+    const btn = document.getElementById('btn-sync-sheets');
+    if (!pill || !desc || !btn) return;
+
+    const st = state.sheetsStatus;
+    if (!st) {
+      pill.textContent = 'Verificando...';
+      pill.className = 'status-pill status-inactive';
+      btn.disabled = true;
+      return;
+    }
+
+    if (!st.configured) {
+      pill.textContent = 'Não configurada';
+      pill.className = 'status-pill status-inactive';
+      desc.innerHTML =
+        'Configure <code>GOOGLE_SHEETS_WEBHOOK_URL</code> no <code>.env</code> (ou na Vercel) usando o script em <code>google-sheets/Code.gs</code> para salvar automaticamente cada alerta no Google Drive.';
+      btn.disabled = true;
+      if (errBox) errBox.hidden = true;
+      return;
+    }
+
+    pill.textContent = 'Conectada';
+    pill.className = 'status-pill status-active';
+    btn.disabled = false;
+    const lastText = st.last_sync_at
+      ? `Última sincronização em ${formatTimestampBR(st.last_sync_at)}.`
+      : 'Pronta para sincronizar. Novos alertas, edições e exclusões são salvos automaticamente.';
+    desc.textContent = lastText;
+
+    if (errBox) {
+      if (st.last_error) {
+        errBox.textContent = `Último aviso: ${st.last_error}`;
+        errBox.hidden = false;
+      } else {
+        errBox.hidden = true;
+      }
+    }
+  }
+
+  async function handleManualSheetsSync() {
+    const btn = document.getElementById('btn-sync-sheets');
+    const errBox = document.getElementById('sheets-sync-error');
+    if (errBox) errBox.hidden = true;
+    setButtonLoading(btn, true, 'Sincronizando...');
+    try {
+      const res = await api('/api/admin/google-sheets/sync', { method: 'POST' });
+      state.sheetsStatus = res.status || state.sheetsStatus;
+      renderSheetsSyncCard();
+      showToast(
+        `Planilha atualizada: ${res.notifications_synced} alertas e ${res.technicians_synced} profissionais sincronizados.`
+      );
+    } catch (err) {
+      if (errBox) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+      }
+      showToast(err.message, true);
+    } finally {
+      setButtonLoading(btn, false);
+    }
   }
 
   // --- Rendering ---
@@ -897,10 +1210,37 @@
     renderReportTechnicianSelect();
     renderNotificationsTable();
     renderTechniciansGrid();
+    updateAdminPendingBadges();
     if (isAdmin()) {
       renderAdminPanel();
     }
     updateDynamicHoverContexts();
+  }
+
+  function updateAdminPendingBadges() {
+    const count = isAdmin() ? state.deletionRequests.length : 0;
+    const navBadge = document.getElementById('nav-admin-badge');
+    const bottomBadge = document.getElementById('bottom-nav-admin-badge');
+    const banner = document.getElementById('admin-pending-deletion-banner');
+    const bannerText = document.getElementById('admin-pending-deletion-text');
+
+    if (navBadge) {
+      navBadge.textContent = String(count);
+      navBadge.hidden = count === 0;
+    }
+    if (bottomBadge) {
+      bottomBadge.textContent = String(count);
+      bottomBadge.hidden = count === 0;
+    }
+    if (banner && bannerText) {
+      banner.hidden = count === 0;
+      if (count > 0) {
+        bannerText.textContent =
+          count === 1
+            ? 'Há 1 solicitação de exclusão pendente de análise.'
+            : `Há ${count} solicitações de exclusão pendentes de análise.`;
+      }
+    }
   }
 
   function renderDashboard() {
@@ -1486,10 +1826,18 @@
       return;
     }
 
-    const filtered = state.technicians.filter((t) => {
-      if (state.dashTeamFilter === 'all') return true;
-      return getSeverityKey(t.notification_count) === state.dashTeamFilter;
-    });
+    const filtered = state.technicians
+      .filter((t) => {
+        if (state.dashTeamFilter === 'all') return true;
+        return getSeverityKey(t.notification_count) === state.dashTeamFilter;
+      })
+      .sort((a, b) => {
+        const diff = Number(b.notification_count || 0) - Number(a.notification_count || 0);
+        if (diff !== 0) return diff;
+        const dateDiff = String(b.last_notification_date || '').localeCompare(String(a.last_notification_date || ''));
+        if (dateDiff !== 0) return dateDiff;
+        return String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
+      });
 
     if (!filtered.length) {
       techListEl.innerHTML = `
@@ -1502,7 +1850,12 @@
       return;
     }
 
-    techListEl.innerHTML = filtered
+    const TOP_LIMIT = 5;
+    const hasMore = filtered.length > TOP_LIMIT;
+    const visibleList = hasMore && !state.dashTeamExpanded ? filtered.slice(0, TOP_LIMIT) : filtered;
+    const hiddenCount = filtered.length - TOP_LIMIT;
+
+    const rowsHtml = visibleList
       .map((t) => {
         const lastAlertText = t.last_notification_date
           ? `Último em ${formatDateCompactBR(t.last_notification_date)}`
@@ -1533,6 +1886,18 @@
         `;
       })
       .join('');
+
+    const toggleFooterHtml = hasMore
+      ? `
+        <div class="dash-team-footer">
+          <button type="button" class="btn btn-ghost btn-sm dash-team-more-btn" data-action="toggle-dash-team-expand">
+            ${state.dashTeamExpanded ? 'Ver menos' : `Ver mais (+${hiddenCount})`}
+          </button>
+        </div>
+      `
+      : '';
+
+    techListEl.innerHTML = rowsHtml + toggleFooterHtml;
   }
 
   function renderTechnicianFilterSelect() {
@@ -1583,7 +1948,9 @@
           <div class="notif-card-title-group">
             <button type="button" class="recent-tech" style="background:none; border:none; padding:0; text-align:left; font-size:14px;" data-action="open-history" data-id="${n.technician_id}" data-context="Abrir histórico de ${escapeHtml(n.technician_name)}">${escapeHtml(n.technician_name)}</button>
             ${roleBadgeHtml(n.technician_role)}
+            ${severityBadgeHtml(n.severity)}
             <span class="seq-pill">${n.alert_sequence}º</span>
+            ${n.has_pending_deletion_request ? '<span class="pending-del-pill">Exclusão solicitada</span>' : ''}
           </div>
           <div class="notif-card-right">
             <span class="os-pill">${escapeHtml(n.service_order_id)}</span>
@@ -1629,6 +1996,7 @@
             <th>Ocorrido</th>
             <th>Notificação</th>
             <th>Profissional</th>
+            <th>Gravidade</th>
             <th>Ordem de Serviço</th>
             <th>Sequência</th>
             <th style="text-align:right;">Ações</th>
@@ -1651,17 +2019,29 @@
                 </div>
               </td>
               <td style="white-space:nowrap;">
+                ${severityBadgeHtml(n.severity)}
+              </td>
+              <td style="white-space:nowrap;">
                 <span class="os-pill">${escapeHtml(n.service_order_id)}</span>
               </td>
               <td style="white-space:nowrap;">
-                <span class="seq-pill">${n.alert_sequence}º de ${n.technician_total_alerts}</span>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <span class="seq-pill">${n.alert_sequence}º de ${n.technician_total_alerts}</span>
+                  ${n.has_pending_deletion_request ? '<span class="pending-del-pill">Exclusão solicitada</span>' : ''}
+                </div>
               </td>
               <td>
                 <div class="table-actions" style="justify-content:flex-end;">
                   <button type="button" class="btn btn-secondary btn-sm" data-action="view-notif" data-id="${n.id}" data-context="${escapeHtml(previewCtx)}">${ICONS.eye}<span>Ver detalhes</span></button>
                   <button type="button" class="btn btn-action-copy btn-sm btn-icon-only" data-action="copy-notif" data-id="${n.id}" aria-label="Copiar" data-context="Copiar texto formatado da OS ${escapeHtml(n.service_order_id)}">${ICONS.copy}</button>
-                  <button type="button" class="btn btn-action-edit btn-sm btn-icon-only" data-action="edit-notif" data-id="${n.id}" aria-label="Editar" data-context="Corrigir OS ou descrição (profissional e datas são bloqueados)">${ICONS.edit}</button>
-                  ${isAdmin() ? `<button type="button" class="btn btn-action-delete btn-sm btn-icon-only" data-action="delete-notif" data-id="${n.id}" aria-label="Excluir" data-context="Remover alerta e recalcular contador">${ICONS.trash}</button>` : ''}
+                  <button type="button" class="btn btn-action-edit btn-sm btn-icon-only" data-action="edit-notif" data-id="${n.id}" aria-label="Editar" data-context="Corrigir OS, gravidade ou descrição (profissional e datas são bloqueados)">${ICONS.edit}</button>
+                  ${
+                    isAdmin()
+                      ? `<button type="button" class="btn btn-action-delete btn-sm btn-icon-only" data-action="delete-notif" data-id="${n.id}" aria-label="Excluir" data-context="Remover alerta e recalcular contador">${ICONS.trash}</button>`
+                      : n.has_pending_deletion_request
+                        ? `<button type="button" class="btn btn-action-req-delete btn-sm btn-icon-only is-pending" disabled aria-label="Exclusão já solicitada" data-context="Solicitação de exclusão aguardando análise do administrador">${ICONS.flag}</button>`
+                        : `<button type="button" class="btn btn-action-req-delete btn-sm btn-icon-only" data-action="request-delete-notif" data-id="${n.id}" aria-label="Solicitar exclusão" data-context="Solicitar ao administrador a exclusão desta notificação">${ICONS.flag}</button>`
+                  }
                 </div>
               </td>
             </tr>
@@ -1758,8 +2138,70 @@
       .join('');
   }
 
+  function renderAdminDeletionRequests() {
+    const wrap = document.getElementById('admin-deletion-requests-wrap');
+    const pill = document.getElementById('admin-deletion-requests-pill');
+    if (!wrap || !pill) return;
+
+    const list = state.deletionRequests || [];
+    pill.textContent = `${list.length} ${list.length === 1 ? 'pendente' : 'pendentes'}`;
+    pill.classList.toggle('is-alert', list.length > 0);
+
+    if (!list.length) {
+      wrap.innerHTML = `
+        <div class="deletion-requests-empty">
+          Nenhuma solicitação de exclusão pendente no momento.
+        </div>
+      `;
+      return;
+    }
+
+    wrap.innerHTML = `
+      <div class="deletion-requests-list">
+        ${list
+          .map(
+            (req) => `
+          <article class="deletion-request-card">
+            <div class="del-req-card-top">
+              <div class="del-req-card-meta">
+                <strong>${escapeHtml(req.technician_name)}</strong>
+                ${roleBadgeHtml(req.technician_role)}
+                ${severityBadgeHtml(req.severity)}
+                <span class="os-pill">${escapeHtml(req.service_order_id)}</span>
+              </div>
+              <span class="del-req-card-date">Ocorrido em ${formatDateBR(req.incident_date || req.notification_date)}</span>
+            </div>
+
+            <div class="del-req-reason-box">
+              <span class="del-req-reason-label">Motivo informado por ${escapeHtml(req.requested_by_name)} (${escapeHtml(req.requested_by_email)}) em ${escapeHtml(formatTimestampBR(req.created_at))}:</span>
+              <p class="del-req-reason-text">${escapeHtml(req.reason)}</p>
+            </div>
+
+            <div class="del-req-notif-desc">
+              <strong>Descrição da notificação:</strong> ${escapeHtml(req.description)}
+            </div>
+
+            <div class="del-req-card-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-action="reject-deletion-request" data-id="${req.id}">
+                Recusar
+              </button>
+              <button type="button" class="btn btn-danger btn-sm" data-action="approve-deletion-request" data-id="${req.id}">
+                ${ICONS.trash}<span>Aprovar e Excluir</span>
+              </button>
+            </div>
+          </article>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
   function renderAdminPanel() {
     if (!isAdmin()) return;
+    updateAdminPendingBadges();
+    renderAdminDeletionRequests();
+    renderSheetsSyncCard();
 
     const adminsCount = state.adminUsers.filter((u) => u.role === 'admin').length;
     const summaryPill = document.getElementById('admin-users-summary-pill');
@@ -2194,7 +2636,10 @@
                 }
                 <td data-label="OS / Alerta" style="white-space:nowrap;">
                   <div><span class="os-pill">${escapeHtml(n.service_order_id)}</span></div>
-                  <div style="margin-top:4px;"><span class="seq-pill">${n.alert_sequence}º alerta</span></div>
+                  <div style="margin-top:4px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span class="seq-pill">${n.alert_sequence}º alerta</span>
+                    ${severityBadgeHtml(n.severity)}
+                  </div>
                 </td>
                 <td data-label="Descrição" class="desc-cell cell-block">${escapeHtml(n.description)}</td>
               </tr>
@@ -2259,7 +2704,7 @@
     } else {
       rep.notifications.forEach((n) => {
         lines.push(
-          `• [Ocorr.: ${formatDateBR(n.incident_date || n.notification_date)} | Notif.: ${formatDateBR(n.notification_date)}] ${n.technician_name} (${n.technician_role}) — ${n.alert_sequence}º alerta | OS: ${n.service_order_id} — ${n.description}`
+          `• [Ocorr.: ${formatDateBR(n.incident_date || n.notification_date)} | Notif.: ${formatDateBR(n.notification_date)}] ${n.technician_name} (${n.technician_role}) — ${n.alert_sequence}º alerta | Gravidade: ${severityLabelText(n.severity)} | OS: ${n.service_order_id} — ${n.description}`
         );
       });
     }
@@ -2502,12 +2947,13 @@
       document.getElementById('notif-id').value = notification.id;
       select.value = String(notification.technician_id);
       document.getElementById('notif-os-id').value = notification.service_order_id;
+      setSelectedNotificationSeverity(notification.severity);
       document.getElementById('notif-incident-date').value = formatDateBR(
         notification.incident_date || notification.notification_date
       );
       document.getElementById('notif-date').value = formatDateBR(notification.notification_date);
       document.getElementById('notif-description').value = notification.description;
-      hint.textContent = 'Profissional e datas são bloqueados após o registro. Apenas OS e descrição podem ser corrigidas.';
+      hint.textContent = 'Profissional e datas são bloqueados após o registro. OS, gravidade e descrição podem ser corrigidas.';
     } else {
       const todayBr = formatDateBR(todayIso());
       document.getElementById('modal-notification-title').textContent = 'Nova Notificação';
@@ -2515,6 +2961,7 @@
       document.getElementById('notif-id').value = '';
       select.value = preselectTechId ? String(preselectTechId) : '';
       document.getElementById('notif-os-id').value = '';
+      setSelectedNotificationSeverity('moderado');
       document.getElementById('notif-incident-date').value = todayBr;
       document.getElementById('notif-date').value = todayBr;
       document.getElementById('notif-description').value = '';
@@ -2651,7 +3098,9 @@
             <div class="timeline-head">
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <span class="seq-pill">${n.alert_sequence}º alerta</span>
+                ${severityBadgeHtml(n.severity)}
                 <span class="os-pill">${escapeHtml(n.service_order_id)}</span>
+                ${n.has_pending_deletion_request ? '<span class="pending-del-pill">Exclusão solicitada</span>' : ''}
               </div>
             </div>
             <div class="recent-dates-strip">
@@ -2662,7 +3111,13 @@
             <div class="timeline-actions">
               <button type="button" class="btn btn-action-copy btn-sm" data-action="copy-notif" data-id="${n.id}">${ICONS.copy}<span>Copiar</span></button>
               <button type="button" class="btn btn-action-edit btn-sm" data-action="edit-notif" data-id="${n.id}">${ICONS.edit}<span>Editar</span></button>
-              ${isAdmin() ? `<button type="button" class="btn btn-action-delete btn-sm" style="margin-left:auto;" data-action="delete-notif" data-id="${n.id}">${ICONS.trash}<span>Excluir</span></button>` : ''}
+              ${
+                isAdmin()
+                  ? `<button type="button" class="btn btn-action-delete btn-sm" style="margin-left:auto;" data-action="delete-notif" data-id="${n.id}">${ICONS.trash}<span>Excluir</span></button>`
+                  : n.has_pending_deletion_request
+                    ? `<span class="pending-del-pill" style="margin-left:auto;">Exclusão solicitada</span>`
+                    : `<button type="button" class="btn btn-action-req-delete btn-sm" style="margin-left:auto;" data-action="request-delete-notif" data-id="${n.id}">${ICONS.flag}<span>Solicitar exclusão</span></button>`
+              }
             </div>
           </article>
         `
@@ -2716,6 +3171,11 @@
         </div>
 
         <div class="detail-item">
+          <span class="detail-label">Gravidade</span>
+          <div>${severityBadgeHtml(notif.severity)}</div>
+        </div>
+
+        <div class="detail-item">
           <span class="detail-label">Sequência</span>
           <div><span class="seq-pill">${notif.alert_sequence}º alerta</span></div>
         </div>
@@ -2725,7 +3185,7 @@
           <div class="detail-value" style="font-family:var(--font-mono); font-size:13px;">${formatDateBR(notif.incident_date || notif.notification_date)}</div>
         </div>
 
-        <div class="detail-item">
+        <div class="detail-item detail-item-full">
           <span class="detail-label">Data da Notificação</span>
           <div class="detail-value" style="font-family:var(--font-mono); font-size:13px;">${formatDateBR(notif.notification_date)}</div>
         </div>
@@ -2745,11 +3205,76 @@
       <div class="detail-footer-actions">
         <button type="button" class="btn btn-action-copy btn-sm" data-action="copy-notif" data-id="${notif.id}">${ICONS.copy}<span>Copiar aviso</span></button>
         <button type="button" class="btn btn-action-edit btn-sm" data-action="edit-from-details" data-id="${notif.id}">${ICONS.edit}<span>Editar</span></button>
+        ${
+          !isAdmin()
+            ? notif.has_pending_deletion_request
+              ? '<span class="pending-del-pill">Exclusão solicitada</span>'
+              : `<button type="button" class="btn btn-action-req-delete btn-sm" data-action="request-delete-from-details" data-id="${notif.id}">${ICONS.flag}<span>Solicitar exclusão</span></button>`
+            : ''
+        }
         <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-notification-details">Fechar</button>
       </div>
     `;
 
     openModal('modal-notification-details');
+  }
+
+  function openDeletionRequestModal(notif) {
+    if (!notif) return;
+    if (notif.has_pending_deletion_request) {
+      showToast('Já existe uma solicitação de exclusão pendente para esta notificação.', true);
+      return;
+    }
+    const errEl = document.getElementById('del-req-form-error');
+    if (errEl) errEl.hidden = true;
+    document.getElementById('del-req-notif-id').value = String(notif.id);
+    document.getElementById('del-req-reason').value = '';
+    document.getElementById('del-req-summary').innerHTML = `
+      <div class="del-req-summary-row">
+        <strong>${escapeHtml(notif.technician_name)}</strong>
+        ${roleBadgeHtml(notif.technician_role)}
+        ${severityBadgeHtml(notif.severity)}
+        <span class="os-pill">${escapeHtml(notif.service_order_id)}</span>
+      </div>
+      <div class="del-req-summary-meta">
+        Ocorrido em ${formatDateBR(notif.incident_date || notif.notification_date)} · Notificado em ${formatDateBR(notif.notification_date)}
+      </div>
+    `;
+    openModal('modal-deletion-request');
+    setTimeout(() => document.getElementById('del-req-reason').focus(), 50);
+  }
+
+  async function handleDeletionRequestSubmit(e) {
+    e.preventDefault();
+    const errEl = document.getElementById('del-req-form-error');
+    errEl.hidden = true;
+
+    const notifId = Number(document.getElementById('del-req-notif-id').value);
+    const reason = document.getElementById('del-req-reason').value.trim();
+
+    if (reason.length < 5) {
+      errEl.textContent = 'Descreva o motivo da solicitação (mínimo 5 caracteres).';
+      errEl.hidden = false;
+      document.getElementById('del-req-reason').focus();
+      return;
+    }
+
+    const btn = document.getElementById('btn-submit-deletion-request');
+    setButtonLoading(btn, true, 'Enviando...');
+    try {
+      await api(`/api/notifications/${notifId}/deletion-request`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      closeModal('modal-deletion-request');
+      showToast('Solicitação de exclusão enviada ao administrador.');
+      await loadAllData();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    } finally {
+      setButtonLoading(btn, false);
+    }
   }
 
   function openConfirmModal(title, message, onConfirm) {
@@ -2819,16 +3344,17 @@
   }
 
   async function handleLogout() {
-    const btn = document.getElementById('btn-logout');
-    setButtonLoading(btn, true, '...');
+    const btn = document.getElementById('btn-popover-logout') || document.getElementById('btn-logout');
+    if (btn) setButtonLoading(btn, true, 'Saindo...');
     try {
       await api('/api/auth/logout', { method: 'POST' });
     } catch {
       // Ignore network errors during logout
     } finally {
-      setButtonLoading(btn, false);
+      if (btn) setButtonLoading(btn, false);
       state.currentUser = null;
       state.adminUsers = [];
+      state.deletionRequests = [];
       showAuthScreen(false);
     }
   }
@@ -2843,6 +3369,7 @@
     if (id) {
       const editPayload = {
         service_order_id: document.getElementById('notif-os-id').value.trim(),
+        severity: getSelectedNotificationSeverity(),
         description: document.getElementById('notif-description').value.trim(),
       };
       const editBtn = document.getElementById('btn-save-notification');
@@ -2885,6 +3412,7 @@
     const payload = {
       technician_id: Number(document.getElementById('notif-technician').value),
       service_order_id: document.getElementById('notif-os-id').value.trim(),
+      severity: getSelectedNotificationSeverity(),
       incident_date: isoIncidentDate,
       notification_date: isoDate,
       description: document.getElementById('notif-description').value.trim(),
@@ -3078,6 +3606,7 @@
     const dashTeamFilterBtn = e.target.closest('[data-dash-team-filter]');
     if (dashTeamFilterBtn) {
       state.dashTeamFilter = dashTeamFilterBtn.dataset.dashTeamFilter;
+      state.dashTeamExpanded = false;
       renderDashboard();
       return;
     }
@@ -3086,6 +3615,7 @@
     if (kpiStatusBtn) {
       const statusKey = kpiStatusBtn.dataset.kpiStatus;
       state.dashTeamFilter = state.dashTeamFilter === statusKey ? 'all' : statusKey;
+      state.dashTeamExpanded = false;
       renderDashboard();
       return;
     }
@@ -3165,7 +3695,11 @@
 
     if (!e.target.closest('#mobile-account-popover') && !e.target.closest('#btn-mobile-account')) {
       const accPop = document.getElementById('mobile-account-popover');
-      if (accPop) accPop.hidden = true;
+      if (accPop && !accPop.hidden) {
+        accPop.hidden = true;
+        const accBtn = document.getElementById('btn-mobile-account');
+        if (accBtn) accBtn.setAttribute('aria-expanded', 'false');
+      }
     }
 
     if (!e.target.closest('#action-menu-popover') && !e.target.closest('[data-action="open-notif-menu"]')) {
@@ -3196,6 +3730,10 @@
         let notif = findNotificationById(targetId);
         if (!notif) notif = (await api(`/api/notifications/${targetId}`)).notification;
         if (notif) openNotificationModal({ notification: notif });
+      } else if (mode === 'request-delete') {
+        let notif = findNotificationById(targetId);
+        if (!notif) notif = (await api(`/api/notifications/${targetId}`)).notification;
+        if (notif) openDeletionRequestModal(notif);
       } else if (mode === 'delete') {
         if (!isAdmin()) {
           showToast('Apenas administradores podem excluir notificações.', true);
@@ -3232,6 +3770,16 @@
         document.getElementById('report-date-from').value = item.dateFrom ? formatDateBR(item.dateFrom) : '';
         document.getElementById('report-date-to').value = item.dateTo ? formatDateBR(item.dateTo) : '';
         generateReport();
+      }
+      return;
+    }
+
+    const quickReasonBtn = e.target.closest('[data-quick-reason]');
+    if (quickReasonBtn) {
+      const ta = document.getElementById('del-req-reason');
+      if (ta) {
+        ta.value = quickReasonBtn.dataset.quickReason;
+        ta.focus();
       }
       return;
     }
@@ -3277,6 +3825,12 @@
         state.activeMenuNotifId = id;
         positionPopoverNear(pop, actionEl, 192);
       }
+      return;
+    }
+
+    if (action === 'toggle-dash-team-expand') {
+      state.dashTeamExpanded = !state.dashTeamExpanded;
+      renderDashboardTeamList();
       return;
     }
 
@@ -3358,6 +3912,55 @@
         notif = res.notification;
       }
       if (notif) openNotificationModal({ notification: notif });
+      return;
+    }
+
+    if (action === 'request-delete-notif') {
+      let notif = findNotificationById(id);
+      if (!notif) {
+        const res = await api(`/api/notifications/${id}`);
+        notif = res.notification;
+      }
+      if (notif) openDeletionRequestModal(notif);
+      return;
+    }
+
+    if (action === 'request-delete-from-details') {
+      closeModal('modal-notification-details');
+      let notif = findNotificationById(id);
+      if (!notif) {
+        const res = await api(`/api/notifications/${id}`);
+        notif = res.notification;
+      }
+      if (notif) openDeletionRequestModal(notif);
+      return;
+    }
+
+    if (action === 'approve-deletion-request') {
+      if (!isAdmin()) return;
+      const reqItem = state.deletionRequests.find((r) => r.id === id);
+      const osLabel = reqItem ? ` (${reqItem.service_order_id} — ${reqItem.technician_name})` : '';
+      openConfirmModal(
+        'Aprovar solicitação e excluir',
+        `Confirma a aprovação desta solicitação? A notificação${osLabel} será excluída permanentemente e o contador será recalculado.`,
+        async () => {
+          await api(`/api/admin/deletion-requests/${id}/approve`, { method: 'POST' });
+          showToast('Solicitação aprovada e notificação excluída.');
+          await loadAllData();
+        }
+      );
+      return;
+    }
+
+    if (action === 'reject-deletion-request') {
+      if (!isAdmin()) return;
+      try {
+        await api(`/api/admin/deletion-requests/${id}/reject`, { method: 'POST' });
+        showToast('Solicitação recusada. A notificação foi mantida.');
+        await loadAllData();
+      } catch (err) {
+        showToast(err.message, true);
+      }
       return;
     }
 
@@ -3545,15 +4148,27 @@
     // Auth listeners
     document.getElementById('form-setup-admin').addEventListener('submit', handleSetupSubmit);
     document.getElementById('form-login').addEventListener('submit', handleLoginSubmit);
-    document.getElementById('btn-logout').addEventListener('click', handleLogout);
+    const legacyLogoutBtn = document.getElementById('btn-logout');
+    if (legacyLogoutBtn) legacyLogoutBtn.addEventListener('click', handleLogout);
     document.getElementById('btn-popover-logout').addEventListener('click', () => {
       document.getElementById('mobile-account-popover').hidden = true;
+      const accBtn = document.getElementById('btn-mobile-account');
+      if (accBtn) accBtn.setAttribute('aria-expanded', 'false');
       handleLogout();
     });
     document.getElementById('btn-mobile-account').addEventListener('click', (e) => {
       e.stopPropagation();
+      const btn = e.currentTarget;
       const pop = document.getElementById('mobile-account-popover');
-      pop.hidden = !pop.hidden;
+      const willOpen = pop.hidden;
+      pop.hidden = !willOpen;
+      btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      if (willOpen) {
+        const rect = btn.getBoundingClientRect();
+        const rightOffset = Math.max(12, window.innerWidth - rect.right);
+        pop.style.top = `${Math.round(rect.bottom + 8)}px`;
+        pop.style.right = `${Math.round(rightOffset)}px`;
+      }
     });
     document.getElementById('btn-toggle-mobile-filters').addEventListener('click', () => {
       const toolbar = document.getElementById('notif-toolbar');
@@ -3591,8 +4206,11 @@
 
     // Forms
     document.getElementById('form-notification').addEventListener('submit', handleNotificationSubmit);
+    document.getElementById('form-deletion-request').addEventListener('submit', handleDeletionRequestSubmit);
     document.getElementById('form-technician').addEventListener('submit', handleTechnicianSubmit);
     document.getElementById('form-admin-quick-tech').addEventListener('submit', handleAdminQuickTechSubmit);
+    const syncSheetsBtn = document.getElementById('btn-sync-sheets');
+    if (syncSheetsBtn) syncSheetsBtn.addEventListener('click', handleManualSheetsSync);
     document.getElementById('form-user').addEventListener('submit', handleUserSubmit);
     document.getElementById('notif-technician').addEventListener('change', updateNotificationPreview);
 
